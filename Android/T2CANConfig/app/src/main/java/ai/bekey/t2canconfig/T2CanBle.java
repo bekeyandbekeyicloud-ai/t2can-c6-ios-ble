@@ -166,7 +166,8 @@ final class T2CanBle {
                 value.setCharacteristicNotification(response, true);
                 BluetoothGattDescriptor descriptor = response.getDescriptor(CCCD);
                 if (descriptor == null) { listener.onState("无法订阅响应", false); return; }
-                value.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                value.writeDescriptor(descriptor);
             });
         }
 
