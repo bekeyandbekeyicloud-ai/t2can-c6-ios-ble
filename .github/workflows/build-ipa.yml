@@ -1,0 +1,48 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: T2CANConfig
+        run: xcodegen generate
+      - name: Build unsigned app
+        working-directory: T2CANConfig
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project T2CANConfig.xcodeproj \
+            -scheme T2CANConfig \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY= \
+            build | tee xcodebuild.log
+      - name: Package unsigned IPA
+        working-directory: T2CANConfig
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/T2CANConfig.app Payload/
+          zip -qry T2CANConfig-unsigned.ipa Payload
+          shasum -a 256 T2CANConfig-unsigned.ipa > T2CANConfig-unsigned.ipa.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: T2CANConfig-unsigned-ipa
+          path: |
+            T2CANConfig/T2CANConfig-unsigned.ipa
+            T2CANConfig/T2CANConfig-unsigned.ipa.sha256
+            T2CANConfig/xcodebuild.log
+          if-no-files-found: error
+
