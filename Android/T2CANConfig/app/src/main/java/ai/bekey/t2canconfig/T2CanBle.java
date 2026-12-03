@@ -13,6 +13,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
+@SuppressLint("MissingPermission") // MainActivity checks runtime BLE permissions before every entry.
 final class T2CanBle {
     interface StateListener { void onState(String text, boolean ready); }
     interface Reply { void onReply(int status, byte[] body, String error); }
