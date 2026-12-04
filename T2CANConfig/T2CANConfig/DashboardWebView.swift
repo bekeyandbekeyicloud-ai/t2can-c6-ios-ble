@@ -63,6 +63,8 @@ struct DashboardWebView: UIViewRepresentable {
     private static let bridgeScript = #"""
     (() => {
       const pending = new Map();
+      let lastRequest = Promise.resolve();
+      let queued = 0;
       const decode = value => new TextDecoder().decode(Uint8Array.from(atob(value), c => c.charCodeAt(0)));
       window.__t2canResolve = (id, status, body64, error64) => {
         const item = pending.get(id); if (!item) return; pending.delete(id);
@@ -79,10 +81,14 @@ struct DashboardWebView: UIViewRepresentable {
         let body = init.body ?? '';
         if (body instanceof URLSearchParams) body = body.toString();
         if (typeof body !== 'string') return Promise.reject(new TypeError('BLE 暂不支持此请求体'));
-        return new Promise((resolve, reject) => {
+        if (queued >= 64) return Promise.reject(new TypeError('蓝牙请求队列已满'));
+        queued++;
+        const request = lastRequest.then(() => new Promise((resolve, reject) => {
           pending.set(id, {resolve, reject});
           window.webkit.messageHandlers.bleFetch.postMessage({id, method, path:url.pathname + url.search, body});
-        });
+        }));
+        lastRequest = request.catch(() => {}).finally(() => { queued--; });
+        return request;
       };
     })();
     """#
