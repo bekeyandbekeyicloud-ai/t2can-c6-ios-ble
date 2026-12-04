@@ -31,6 +31,12 @@ enum T2CANBLEProtocol {
     static let requestHeader = 8
     static let responseHeader = 10
 
+    static func validFirmwareImage(_ image: Data) -> Bool {
+        guard image.count >= 64 * 1024, image.count <= 3 * 1024 * 1024 else { return false }
+        return image[0] == 0xE9 && image[13] == 0 &&
+            (image[12] == 0x12 || image[12] == 0x0D)
+    }
+
     static func requestFrames(id: UInt32, method: String, path: String,
                               body: Data, maximumWrite: Int) -> [Data] {
         var payload = Data(path.utf8)

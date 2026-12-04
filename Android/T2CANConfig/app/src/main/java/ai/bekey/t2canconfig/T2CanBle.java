@@ -168,8 +168,17 @@ final class T2CanBle {
 
     private void refreshOtaTimeout() {
         if (pending == null || ota == null) return;
+        refreshPendingTimeout(30000);
+    }
+
+    private void refreshPendingTimeout() {
+        refreshPendingTimeout(ota == null ? 12000 : 30000);
+    }
+
+    private void refreshPendingTimeout(long timeoutMs) {
+        if (pending == null) return;
         handler.removeCallbacks(pending.timeout);
-        handler.postDelayed(pending.timeout, 30000);
+        handler.postDelayed(pending.timeout, timeoutMs);
     }
 
     private void finishOta(int status, byte[] body, String error) {
@@ -294,11 +303,17 @@ final class T2CanBle {
         if (id != pending.id) return;
         pending.status = (value[8] & 0xFF) | ((value[9] & 0xFF) << 8);
         pending.body.write(value, 10, value.length - 10);
+        if (pending.body.size() > 8192) {
+            fail("模块响应过大");
+            return;
+        }
         if ((value[2] & 2) != 0) {
             Pending done = pending;
             handler.removeCallbacks(done.timeout);
             pending = null;
             done.reply.onReply(done.status, done.body.toByteArray(), null);
+        } else {
+            refreshPendingTimeout();
         }
     }
 

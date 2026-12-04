@@ -55,7 +55,7 @@ final class BLETransport: NSObject, ObservableObject {
 
     func uploadFirmware(_ image: Data,
                         progress: @escaping @MainActor (Double) -> Void) async throws {
-        guard image.count >= 64 * 1024, image.count <= 3 * 1024 * 1024,
+        guard T2CANBLEProtocol.validFirmwareImage(image),
               let peripheral else { throw BLEProtocolError.invalidResponse }
         let id = nextID
         nextID &+= 1
@@ -105,13 +105,7 @@ final class BLETransport: NSObject, ObservableObject {
         guard pending == nil else { throw BLEProtocolError.busy }
         return try await withCheckedThrowingContinuation { continuation in
             pending = Pending(id: id, continuation: continuation)
-            pending?.timeout = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(timeoutSeconds))
-                guard let self, self.pending?.id == id else { return }
-                let continuation = self.pending?.continuation
-                self.pending = nil
-                continuation?.resume(throwing: BLEProtocolError.timeout)
-            }
+            refreshTimeout(id: id, seconds: timeoutSeconds)
             Task { [weak self] in
                 guard let self else { return }
                 do {
@@ -120,6 +114,15 @@ final class BLETransport: NSObject, ObservableObject {
                     self.failPending(error)
                 }
             }
+        }
+    }
+
+    private func refreshTimeout(id: UInt32, seconds: Double = 12) {
+        pending?.timeout?.cancel()
+        pending?.timeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, let self, self.pending?.id == id else { return }
+            self.failPending(BLEProtocolError.timeout)
         }
     }
 
@@ -252,9 +255,15 @@ extension BLETransport: @preconcurrency CBPeripheralDelegate {
               var current = pending, current.id == frame.id else { return }
         current.status = frame.status
         current.body.append(frame.payload)
+        guard current.body.count <= 8192 else {
+            failPending(BLEProtocolError.invalidResponse)
+            return
+        }
         pending = current
         if frame.flags & T2CANBLEProtocol.end != 0 {
             finishPending(status: current.status, body: current.body)
+        } else {
+            refreshTimeout(id: current.id)
         }
     }
 
