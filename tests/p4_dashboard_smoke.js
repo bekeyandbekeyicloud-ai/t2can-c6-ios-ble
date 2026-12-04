@@ -116,6 +116,13 @@ async function fetch(url, options = {}) {
     return response(200,{enabled:!!state.continuousAp,method:state.continuousApMethod||0,
       supported:true,stalkSupported:true,scrollSingleSupported:true,scrollDoubleSupported:true});
   }
+  if (route === '/api/lab/auto-lane-change/stats') return response(200,
+    {autoLaneChangeEnabled:!!state.autoLaneChange,autoLaneChangeTargetBus:state.autoLaneChangeBus||2});
+  if (route === '/api/lab/auto-lane-change/update') {
+    state.autoLaneChange = full.searchParams.get('enabled') === '1';
+    state.autoLaneChangeBus = Number(full.searchParams.get('bus'));
+    return response(200,{ok:true});
+  }
   if (route.startsWith('/api/telemetry/')) {
     if (route === '/api/telemetry/charge-port') return response(200, {ok:true,profileSupported:false,seen:false});
     return response(200, {ok:true,buses:[{physical:1,role:'BODY',seen:true,ageMs:12}]});
@@ -138,7 +145,9 @@ async function fetch(url, options = {}) {
       mux2Mode:state.mux2Mode, profile:state.mux2Profile,
       percent:state.mux2Percent, mux2Conflict:state.mux2Conflict});
     return response(200, {[field]:state.features[key], supported:true,
-      hw3Supported:true, profileSupported:true, values:0});
+      hw3Supported:true, profileSupported:true, values:0,
+      apFirst:!!state.fsdApFirst,abortGuard:!!state.fsdAbortGuard,
+      speedProfileOverride:!!state.fsdSpeedProfile,suspendDuringAp:false});
   }
   const updateRoutes = {
     '/api/nag/update':['nag','enabled'], '/api/fsd/update':['fsd','enabled'],
@@ -151,7 +160,14 @@ async function fetch(url, options = {}) {
     '/api/features/s3xy':['s3xy','enabled']
   };
   if (method === 'POST' && Object.hasOwn(updateRoutes, route)) {
-    if (route === '/api/fsd/update') assert.equal(full.searchParams.get('values'), '0');
+    if (route === '/api/fsd/update') {
+      assert.equal(full.searchParams.get('values'), '0');
+      if (full.searchParams.has('apFirst')) {
+        state.fsdApFirst = full.searchParams.get('apFirst') === '1';
+        state.fsdAbortGuard = full.searchParams.get('abortGuard') === '1';
+        state.fsdSpeedProfile = full.searchParams.get('speedProfileOverride') === '1';
+      }
+    }
     if (route === '/api/dcas-addw/update') {
       if (full.searchParams.has('dcas')) state.features.dcas = full.searchParams.get('dcas') === '1';
       if (full.searchParams.has('addw')) state.features.addw = full.searchParams.get('addw') === '1';
@@ -201,6 +217,15 @@ for (const match of iosPage.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
   await element('toggleContinuousAp').onclick();
   assert.equal(state.continuousAp, true);
   assert.equal(state.continuousApMethod, 2);
+  element('autoLaneChangeBus').value = '2';
+  await element('toggleAutoLaneChange').onclick();
+  assert.equal(state.autoLaneChange, true);
+  assert.equal(state.autoLaneChangeBus, 2);
+  element('fsdApFirst').checked = true;
+  element('fsdAbortGuard').checked = true;
+  await element('saveFsdAdvanced').onclick();
+  assert.equal(state.fsdApFirst, true);
+  assert.equal(state.fsdAbortGuard, true);
   await element('loadTelemetry').onclick();
   assert.match(element('telemetry').textContent, /胎压 · 1 路 BODY/);
   assert.doesNotMatch(element('telemetry').textContent, /充电口/);

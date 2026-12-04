@@ -70,6 +70,15 @@ if (window.T2CANAndroid) (() => {
     <div id="continuousAp" hidden class="row"><span>连续 AP</span>
       <select id="continuousApMethod"><option value="0">不指定手势</option><option value="1">拨杆双击</option><option value="2">滚轮单击</option><option value="3">滚轮双击</option></select>
       <button id="toggleContinuousAp">—</button></div>
+    <div id="autoLaneChange" hidden class="row"><span>自动变道（实验）</span>
+      <select id="autoLaneChangeBus"><option value="1">CAN 1</option><option value="2">CAN 2</option><option value="3">CAN 3</option></select>
+      <button id="toggleAutoLaneChange">—</button></div>
+    <div id="fsdAdvanced" hidden><h2>FSD 辅助设置</h2>
+      <label><input id="fsdApFirst" type="checkbox">AP-First</label>
+      <label><input id="fsdAbortGuard" type="checkbox">Abort Guard</label>
+      <label><input id="fsdSpeedProfile" type="checkbox">Speed Profile</label>
+      <button id="saveFsdAdvanced">保存辅助设置</button>
+    </div>
     <p class="muted">开启后仍受当前车型、CAN 总开关和新鲜报文条件约束。</p>
   </div>
   <div id="mux2Controls" hidden><h2>DCAS/ADDW mux2</h2>
@@ -183,7 +192,23 @@ async function loadSpecial() {
       $('toggleContinuousAp').textContent = data.enabled ? '关闭' : '开启';
     }
   } catch (error) { $('continuousAp').hidden = true; }
-  $('specialControls').hidden = $('replay331').hidden && $('continuousAp').hidden;
+  try {
+    const data = await api('/api/lab/auto-lane-change/stats'); specialSaved.autoLaneChange = data;
+    $('autoLaneChange').hidden = false;
+    $('autoLaneChangeBus').value = String(data.autoLaneChangeTargetBus);
+    $('toggleAutoLaneChange').textContent = data.autoLaneChangeEnabled ? '关闭' : '开启';
+  } catch (error) { $('autoLaneChange').hidden = true; }
+  try {
+    const data = featureSaved.get('fsd');
+    $('fsdAdvanced').hidden = !data;
+    if (data) {
+      $('fsdApFirst').checked = !!data.apFirst;
+      $('fsdAbortGuard').checked = !!data.abortGuard;
+      $('fsdSpeedProfile').checked = !!data.speedProfileOverride;
+    }
+  } catch (error) { $('fsdAdvanced').hidden = true; }
+  $('specialControls').hidden = $('replay331').hidden && $('continuousAp').hidden &&
+    $('autoLaneChange').hidden && $('fsdAdvanced').hidden;
 }
 function showMux2(data) {
   $('mux2Controls').hidden = data.supported === false;
@@ -273,6 +298,29 @@ $('toggleContinuousAp').onclick = () => run(async () => {
   specialSaved.continuousAp = await api('/api/continuous-ap/config');
   $('toggleContinuousAp').textContent = specialSaved.continuousAp.enabled ? '关闭' : '开启';
 }, '连续 AP 设置已保存');
+$('toggleAutoLaneChange').onclick = () => run(async () => {
+  const saved = specialSaved.autoLaneChange;
+  if (!profileReady || !saved) throw new Error('请重新读取功能设置');
+  const next = !saved.autoLaneChangeEnabled, bus = $('autoLaneChangeBus').value;
+  if (!['1','2','3'].includes(bus)) throw new Error('无效 CAN 路数');
+  if (next && !confirm('开启实验性自动变道？请确认目标 CAN 路数。')) return false;
+  await api('/api/lab/auto-lane-change/update?' + new URLSearchParams({enabled:next?'1':'0',bus}), 'POST');
+  specialSaved.autoLaneChange = await api('/api/lab/auto-lane-change/stats');
+  $('toggleAutoLaneChange').textContent = specialSaved.autoLaneChange.autoLaneChangeEnabled ? '关闭' : '开启';
+}, '自动变道设置已保存');
+$('saveFsdAdvanced').onclick = () => run(async () => {
+  const saved = featureSaved.get('fsd');
+  if (!profileReady || !saved) throw new Error('请重新读取 FSD 设置');
+  const apFirst = $('fsdApFirst').checked, abortGuard = $('fsdAbortGuard').checked;
+  const speedProfileOverride = $('fsdSpeedProfile').checked;
+  if (apFirst && saved.suspendDuringAp) throw new Error('AP-First 与暂停 AP 设置冲突');
+  if (speedProfileOverride && featureSaved.get('dcas')?.mux2Mode > 0) throw new Error('Speed Profile 与 DCAS mux2 冲突');
+  if ((apFirst || abortGuard || speedProfileOverride) && !confirm('保存 FSD 辅助设置？')) return false;
+  const params = new URLSearchParams({enabled:saved.enabled?'1':'0',values:String(saved.values),
+    apFirst:apFirst?'1':'0',abortGuard:abortGuard?'1':'0',speedProfileOverride:speedProfileOverride?'1':'0'});
+  await api('/api/fsd/update?' + params, 'POST');
+  featureSaved.set('fsd', await api('/api/fsd/stats'));
+}, 'FSD 辅助设置已保存');
 $('loadTelemetry').onclick = () => run(async () => {
   const items = [
     ['胎压','/api/telemetry/tyres'],['BMS 电量','/api/telemetry/bms-soc'],
