@@ -142,25 +142,37 @@ const featureSpecs = [
   {key:'s3xy', label:'S3XY 按钮蓝牙', get:'/api/s3xy/stats', field:'bluetoothEnabled', post:'/api/features/s3xy', param:'enabled'}
 ];
 const featureSaved = new Map();
+const featureButtons = new Map();
 async function loadFeatures() {
   if (!profileReady) return;
   $('loadFeatures').disabled = true;
   $('featureProgress').textContent = '正在读取…';
   const rows = [];
+  const fetched = new Map();
+  featureSaved.clear(); featureButtons.clear();
+  let completed = 0;
   for (const spec of featureSpecs) {
     try {
-      const data = await api(spec.get);
+      if (!fetched.has(spec.get)) fetched.set(spec.get, await api(spec.get));
+      const data = fetched.get(spec.get);
       featureSaved.set(spec.key, data);
-      if (spec.support && data[spec.support] === false) continue;
+      if (spec.support && data[spec.support] === false) {
+        completed++;
+        $('featureProgress').textContent = `已读取 ${completed}/${featureSpecs.length} 项`;
+        continue;
+      }
       const row = document.createElement('div'); row.className = 'row';
       const label = document.createElement('span'); label.textContent = spec.label;
       const button = document.createElement('button'); button.textContent = data[spec.field] ? '关闭' : '开启';
       button.onclick = () => run(() => toggleFeature(spec), `${spec.label}设置已保存`);
+      featureButtons.set(spec.key, button);
       row.append(label, button); rows.push(row);
     } catch (error) {
       const row = document.createElement('div'); row.className = 'row';
       row.textContent = `${spec.label} · ${error.message}`; rows.push(row);
     }
+    completed++;
+    $('featureProgress').textContent = `已读取 ${completed}/${featureSpecs.length} 项`;
   }
   $('featureRows').replaceChildren(...rows);
   $('featureProgress').textContent = `已读取 ${rows.length} 项`;
@@ -178,7 +190,13 @@ async function toggleFeature(spec) {
     path = spec.post + '?' + new URLSearchParams(params);
   }
   await api(path, 'POST');
-  await loadFeatures();
+  const updated = await api(spec.get);
+  for (const peer of featureSpecs) {
+    if (peer.get !== spec.get) continue;
+    featureSaved.set(peer.key, updated);
+    const button = featureButtons.get(peer.key);
+    if (button) button.textContent = updated[peer.field] ? '关闭' : '开启';
+  }
 }
 $('loadFeatures').onclick = () => run(loadFeatures, '功能设置已读取');
 async function refresh() { try { await profile(); await master(); await buses(); await blackbox(); await wifi(); message('已连接 P4-CAN'); } catch (e) { message(e.message, true); } }

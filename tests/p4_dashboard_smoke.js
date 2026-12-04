@@ -173,7 +173,10 @@ for (const match of iosPage.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
     'SmartShift','电池预热','S3XY 按钮蓝牙']) {
     const row = element('featureRows').children.find(r => r.children?.[0]?.textContent === key);
     assert(row, `${key} visible; rows: ${element('featureRows').children.map(r => r.textContent).join('; ')}`);
+    const before = calls.length;
     await row.children[1].onclick();
+    assert.equal(calls.slice(before).filter(call => call.startsWith('GET ')).length, 1,
+      `${key} refreshes only its own settings`);
   }
   assert(Object.values(state.features).every(Boolean));
   assert(calls.some(call => call.includes('POST /api/emo-dnd/config?enabled=1')));
