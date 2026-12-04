@@ -88,7 +88,8 @@ async function fetch(url, options = {}) {
   }
   if (route === '/api/blackbox/mark') return response(200, {enabled: true});
   if (route === '/api/blackbox/list') return response(200,
-    [{slot: 0, summary: {reason: 'manual', frames: 42}}]);
+    [{slot: 0, name: 'ev000007_manual', sequence: 7,
+      summary: {reason: 'manual', frames: 42}}]);
   if (route === '/api/wifi/status') return response(200, {
     ok: true, ssid: 'P4-CAN-TEST', passwordRequired: state.passwordRequired,
     ip: '192.168.4.1', networkState: 'NOT_STARTED'
@@ -283,7 +284,8 @@ context.window.__t2canDiagnosticDownload = (path, filename) => diagnosticDownloa
   assert.equal(element('diagnosticFiles').children.length, 2);
   element('diagnosticFiles').children[0].onclick();
   assert.deepEqual(diagnosticDownloads[0],
-    {path:'/api/blackbox/file?slot=0&type=log',filename:'event-0.log'});
+    {path:'/api/blackbox/file?slot=0&sequence=7&type=log',
+      filename:'ev000007_manual.log'});
   await element('list').onclick();
   assert.match(element('events').textContent, /manual/);
 

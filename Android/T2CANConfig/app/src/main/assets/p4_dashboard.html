@@ -396,11 +396,14 @@ $('list').onclick = () => run(async () => {
   const buttons = [];
   for (const event of s) {
     if (!Number.isInteger(event.slot) || event.slot < 0 || event.slot > 4) continue;
+    if (!Number.isSafeInteger(event.sequence) || event.sequence < 1 || event.sequence > 4294967295) continue;
+    const name = typeof event.name === 'string' && /^[A-Za-z0-9_-]+$/.test(event.name)
+      ? event.name : `event-${event.sequence}`;
     for (const type of ['log','json']) {
       const button = document.createElement('button');
-      button.textContent = `事件 ${event.slot} · ${type}`;
-      button.onclick = () => diagnosticDownload(`/api/blackbox/file?slot=${event.slot}&type=${type}`,
-        `event-${event.slot}.${type}`);
+      button.textContent = `事件 ${name} · ${type}`;
+      button.onclick = () => diagnosticDownload(`/api/blackbox/file?slot=${event.slot}&sequence=${event.sequence}&type=${type}`,
+        `${name}.${type}`);
       buttons.push(button);
     }
   }

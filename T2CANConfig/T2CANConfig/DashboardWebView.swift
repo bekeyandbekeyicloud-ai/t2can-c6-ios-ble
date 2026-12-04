@@ -72,7 +72,7 @@ struct DashboardWebView: UIViewRepresentable {
         }
 
         private static func diagnosticPathAllowed(_ path: String) -> Bool {
-            if path.range(of: #"^/api/blackbox/file\?slot=[0-4]&type=(log|json)$"#,
+            if path.range(of: #"^/api/blackbox/file\?slot=[0-4]&sequence=[1-9][0-9]{0,9}&type=(log|json)$"#,
                           options: .regularExpression) != nil { return true }
             return ["/api/system/boot-capture.csv", "/api/system/can-errors.json",
                     "/api/system/cana-tx.csv", "/api/system/canb-tx.csv",

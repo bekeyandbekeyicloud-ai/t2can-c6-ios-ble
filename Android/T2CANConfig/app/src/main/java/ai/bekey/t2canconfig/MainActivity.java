@@ -189,7 +189,7 @@ public final class MainActivity extends Activity {
     }
 
     private static boolean diagnosticPathAllowed(String path) {
-        return path.matches("/api/blackbox/file\\?slot=[0-4]&type=(log|json)") ||
+        return path.matches("/api/blackbox/file\\?slot=[0-4]&sequence=[1-9][0-9]{0,9}&type=(log|json)") ||
                 path.matches("/api/system/(boot-capture\\.csv|can-errors\\.json|cana-tx\\.csv|canb-tx\\.csv)") ||
                 path.equals("/api/s3xy/log.csv");
     }
