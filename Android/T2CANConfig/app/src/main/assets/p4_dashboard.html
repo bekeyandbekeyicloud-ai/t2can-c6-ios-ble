@@ -60,6 +60,11 @@ if (window.T2CANAndroid) (() => {
   <button data-bus="1">查看 1 路报文</button><button data-bus="2">查看 2 路报文</button><button data-bus="3">查看 3 路报文</button>
   <p class="muted">报文列表是模块选定 ID 的最近快照，不能代替完整抓包。</p><pre id="frames"></pre>
 </section>
+<section id="featureControls" hidden><h2>功能开关</h2>
+  <p class="muted">只显示当前车型支持的功能。读取后才可修改；设置保存在模块中。</p>
+  <button id="loadFeatures">读取功能设置</button><p id="featureProgress">尚未读取</p>
+  <div id="featureRows"></div>
+</section>
 <section><h2>黑匣子</h2><p id="blackboxState">—</p>
   <button id="blackboxOn">开启记录</button><button id="blackboxOff">关闭记录</button><button id="mark">手动标记</button>
   <button id="storageInit" hidden>初始化黑匣子存储</button>
@@ -76,6 +81,7 @@ if (window.T2CANAndroid) (() => {
 <script>
 const $ = id => document.getElementById(id);
 const message = (text, failed = false) => { $('message').textContent = text; $('message').className = failed ? 'error' : 'ok'; };
+let profileReady = false;
 async function api(path, method = 'GET') {
   const response = await fetch(path, {method, cache:'no-store'});
   let data; try { data = await response.json(); } catch { data = {}; }
@@ -91,11 +97,13 @@ async function profile() {
   $('turnWrap').hidden = Number($('profile').value) !== 4;
   if (p.turn === 1 || p.turn === 2) $('turn').value = String(p.turn);
   $('saveProfile').disabled = !!p.nvsError;
+  profileReady = !p.setupMode && !p.nvsError;
+  $('featureControls').hidden = !profileReady;
 }
 async function master() {
   const s = await api('/api/can/master');
   $('masterState').textContent = s.enabled ? '已开启' : '已关闭';
-  $('masterOn').disabled = !!s.enabled;
+  $('masterOn').disabled = !!s.enabled || !profileReady;
   $('masterOff').disabled = !s.enabled;
 }
 async function buses() {
@@ -119,6 +127,60 @@ async function wifi() {
   const s = await api('/api/wifi/status'); wifiSsid = s.ssid || '';
   $('wifiState').textContent = `${s.ssid} · ${s.passwordRequired ? '需要密码' : '开放网络'} · ${s.networkState}`;
 }
+const featureSpecs = [
+  {key:'nag', label:'NAG', get:'/api/nag/config', field:'enabled', post:'/api/nag/update', param:'enabled'},
+  {key:'fsd', label:'FSD 设置', get:'/api/fsd/stats', field:'enabled', post:'/api/fsd/update', param:'enabled'},
+  {key:'r79', label:'R79 HW3', get:'/api/r79/stats', field:'hw3Enabled', support:'hw3Supported', post:'/api/r79/update', param:'hw3Enabled'},
+  {key:'tlssc', label:'TLSSC', get:'/api/summon/stats', field:'tlssc', on:'/api/summon/tlssc-enable', off:'/api/summon/tlssc-disable'},
+  {key:'blinker', label:'自动打灯', get:'/api/blinkA/stats', field:'enabled', on:'/api/blinkA/enable', off:'/api/blinkA/disable'},
+  {key:'dms', label:'摄像头 DMS 控制', get:'/api/driver-monitoring/config', field:'enabled', support:'supported', post:'/api/driver-monitoring/config', param:'enabled'},
+  {key:'dnd', label:'免打扰组合', get:'/api/emo-dnd/config', field:'enabled', support:'supported', post:'/api/emo-dnd/config', param:'enabled'},
+  {key:'dcas', label:'DCAS mux0', get:'/api/dcas-addw/stats', field:'dcas', support:'supported', post:'/api/dcas-addw/update', param:'dcas'},
+  {key:'addw', label:'ADDW mux0', get:'/api/dcas-addw/stats', field:'addw', support:'supported', post:'/api/dcas-addw/update', param:'addw'},
+  {key:'shift', label:'SmartShift', get:'/api/smartshift/stats', field:'executionEnabled', support:'profileSupported', post:'/api/smartshift/update', param:'enabled'},
+  {key:'preheat', label:'电池预热', get:'/api/preheat/stats', field:'enabled', support:'supported', post:'/api/preheat/set', param:'enabled'},
+  {key:'s3xy', label:'S3XY 按钮蓝牙', get:'/api/s3xy/stats', field:'bluetoothEnabled', post:'/api/features/s3xy', param:'enabled'}
+];
+const featureSaved = new Map();
+async function loadFeatures() {
+  if (!profileReady) return;
+  $('loadFeatures').disabled = true;
+  $('featureProgress').textContent = '正在读取…';
+  const rows = [];
+  for (const spec of featureSpecs) {
+    try {
+      const data = await api(spec.get);
+      featureSaved.set(spec.key, data);
+      if (spec.support && data[spec.support] === false) continue;
+      const row = document.createElement('div'); row.className = 'row';
+      const label = document.createElement('span'); label.textContent = spec.label;
+      const button = document.createElement('button'); button.textContent = data[spec.field] ? '关闭' : '开启';
+      button.onclick = () => run(() => toggleFeature(spec), `${spec.label}设置已保存`);
+      row.append(label, button); rows.push(row);
+    } catch (error) {
+      const row = document.createElement('div'); row.className = 'row';
+      row.textContent = `${spec.label} · ${error.message}`; rows.push(row);
+    }
+  }
+  $('featureRows').replaceChildren(...rows);
+  $('featureProgress').textContent = `已读取 ${rows.length} 项`;
+  $('loadFeatures').disabled = false;
+}
+async function toggleFeature(spec) {
+  const saved = featureSaved.get(spec.key);
+  if (!saved) throw new Error('请重新读取功能设置');
+  const next = !saved[spec.field];
+  if (next && !confirm(`开启${spec.label}？模块将在当前车型和 CAN 总开关允许时执行。`)) return false;
+  let path = next ? spec.on : spec.off;
+  if (!path) {
+    const params = {[spec.param]: next ? '1' : '0'};
+    if (spec.key === 'fsd') params.values = String(saved.values);
+    path = spec.post + '?' + new URLSearchParams(params);
+  }
+  await api(path, 'POST');
+  await loadFeatures();
+}
+$('loadFeatures').onclick = () => run(loadFeatures, '功能设置已读取');
 async function refresh() { try { await profile(); await master(); await buses(); await blackbox(); await wifi(); message('已连接 P4-CAN'); } catch (e) { message(e.message, true); } }
 $('profile').onchange = () => { $('turnWrap').hidden = $('profile').value !== '4'; };
 $('saveProfile').onclick = () => run(async () => {

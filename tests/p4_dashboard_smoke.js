@@ -15,7 +15,9 @@ const elements = new Map();
 function element(id) {
   if (!elements.has(id)) elements.set(id, {
     id, value: '', textContent: '', className: '', hidden: false, disabled: false,
-    children: [], dataset: {}, replaceChildren(...children) { this.children = children; }
+    children: [], dataset: {},
+    append(...children) { this.children.push(...children); },
+    replaceChildren(...children) { this.children = children; }
   });
   return elements.get(id);
 }
@@ -24,12 +26,16 @@ const document = {
   hidden: false,
   getElementById: element,
   querySelectorAll: selector => selector === '[data-bus]' ? busButtons : [],
-  createElement: tag => ({tag, textContent: '', className: ''})
+  createElement: tag => ({tag, textContent: '', className: '', children: [],
+    append(...children) { this.children.push(...children); }})
 };
 
 const state = {
   master: false, storage: false, recording: false, passwordRequired: false,
-  masterError: false, busError: false
+  masterError: false, busError: false, setupMode: false,
+  features: {nag:false, fsd:false, r79:false, tlssc:false, blinker:false,
+    dms:false, dnd:false, dcas:false, addw:false, shift:false,
+    preheat:false, s3xy:false}
 };
 const calls = [];
 const response = (status, body) => ({
@@ -40,7 +46,7 @@ async function fetch(url, options = {}) {
   const route = full.pathname, method = options.method || 'GET';
   calls.push(`${method} ${route}${full.search}`);
   if (route === '/api/profile/status') return response(200, {
-    ok: true, setupMode: false, nvsError: false, profile: 4,
+    ok: true, setupMode: state.setupMode, nvsError: false, profile: 4,
     profileName: 'Model 3 Highland', topology: 2,
     topologyName: 'BODY + CHASSIS + PARTY', turn: 2,
     // Logical CAN A/B names deliberately differ from physical 1/2 roles.
@@ -94,6 +100,51 @@ async function fetch(url, options = {}) {
     ok: true, ssid: 'P4-CAN-TEST', passwordRequired: state.passwordRequired,
     ip: '192.168.4.1', networkState: 'AP_READY'
   });
+  const featureRoutes = {
+    '/api/nag/config':['nag','enabled'], '/api/fsd/stats':['fsd','enabled'],
+    '/api/r79/stats':['r79','hw3Enabled'], '/api/summon/stats':['tlssc','tlssc'],
+    '/api/blinkA/stats':['blinker','enabled'],
+    '/api/driver-monitoring/config':['dms','enabled'],
+    '/api/emo-dnd/config':['dnd','enabled'],
+    '/api/dcas-addw/stats':['dcas','dcas'],
+    '/api/smartshift/stats':['shift','executionEnabled'],
+    '/api/preheat/stats':['preheat','enabled'],
+    '/api/s3xy/stats':['s3xy','bluetoothEnabled']
+  };
+  if (featureRoutes[route] && method === 'GET') {
+    const [key, field] = featureRoutes[route];
+    if (key === 'dcas') return response(200, {supported:true,
+      dcas:state.features.dcas, addw:state.features.addw});
+    return response(200, {[field]:state.features[key], supported:true,
+      hw3Supported:true, profileSupported:true, values:0});
+  }
+  const updateRoutes = {
+    '/api/nag/update':['nag','enabled'], '/api/fsd/update':['fsd','enabled'],
+    '/api/r79/update':['r79','hw3Enabled'],
+    '/api/driver-monitoring/config':['dms','enabled'],
+    '/api/emo-dnd/config':['dnd','enabled'],
+    '/api/dcas-addw/update':null,
+    '/api/smartshift/update':['shift','enabled'],
+    '/api/preheat/set':['preheat','enabled'],
+    '/api/features/s3xy':['s3xy','enabled']
+  };
+  if (method === 'POST' && Object.hasOwn(updateRoutes, route)) {
+    if (route === '/api/fsd/update') assert.equal(full.searchParams.get('values'), '0');
+    if (route === '/api/dcas-addw/update') {
+      const key = full.searchParams.has('dcas') ? 'dcas' : 'addw';
+      state.features[key] = full.searchParams.get(key) === '1';
+    } else {
+      const [key, field] = updateRoutes[route];
+      state.features[key] = full.searchParams.get(field) === '1';
+    }
+    return response(200, {ok:true});
+  }
+  if (method === 'POST' && route.startsWith('/api/summon/tlssc-')) {
+    state.features.tlssc = route.endsWith('-enable'); return response(200,{ok:true});
+  }
+  if (method === 'POST' && route.startsWith('/api/blinkA/')) {
+    state.features.blinker = route.endsWith('/enable'); return response(200,{ok:true});
+  }
   throw new Error(`Unexpected API ${method} ${route}`);
 }
 
@@ -113,6 +164,27 @@ for (const match of iosPage.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
   assert.match(element('buses').children[1].textContent, /2 路 CHASSIS/);
   assert.match(element('buses').children[2].textContent, /3 路 PARTY/);
   assert.equal(element('storageInit').hidden, false);
+  assert.equal(element('featureControls').hidden, false);
+
+  await element('loadFeatures').onclick();
+  assert.equal(element('featureRows').children.length, 12);
+  for (const key of ['NAG','FSD 设置','R79 HW3','TLSSC','自动打灯',
+    '摄像头 DMS 控制','免打扰组合','DCAS mux0','ADDW mux0',
+    'SmartShift','电池预热','S3XY 按钮蓝牙']) {
+    const row = element('featureRows').children.find(r => r.children?.[0]?.textContent === key);
+    assert(row, `${key} visible; rows: ${element('featureRows').children.map(r => r.textContent).join('; ')}`);
+    await row.children[1].onclick();
+  }
+  assert(Object.values(state.features).every(Boolean));
+  assert(calls.some(call => call.includes('POST /api/emo-dnd/config?enabled=1')));
+  assert(calls.some(call => call.includes('POST /api/dcas-addw/update?dcas=1')));
+
+  state.setupMode = true;
+  await context.profile(); await context.master();
+  assert.equal(element('featureControls').hidden, true);
+  assert.equal(element('masterOn').disabled, true);
+  state.setupMode = false;
+  await context.profile(); await context.master();
 
   element('profile').value = '4'; element('turn').value = '2';
   await element('saveProfile').onclick();
