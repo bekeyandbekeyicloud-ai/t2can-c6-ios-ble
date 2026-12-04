@@ -34,10 +34,9 @@ const document = {
 const state = {
   master: false, storage: false, recording: false, passwordRequired: false,
   masterError: false, busError: false, setupMode: false,
-  features: {nag:false, fsd:false, r79:false, tlssc:false, blinker:false,
+  features: {nag:false, r79:false, tlssc:false, blinker:false,
     dms:false, dnd:false, dcas:false, addw:false, shift:false,
-    preheat:false, s3xy:false}, mux2Mode:0, mux2Profile:1, mux2Percent:10,
-  mux2Conflict:false
+    preheat:false, s3xy:false}, mux2Mode:0, mux2Profile:1, mux2Percent:10
 };
 const calls = [];
 const response = (status, body) => ({
@@ -129,7 +128,7 @@ async function fetch(url, options = {}) {
     return response(200, {ok:true,buses:[{physical:1,role:'BODY',seen:true,ageMs:12}]});
   }
   const featureRoutes = {
-    '/api/nag/config':['nag','enabled'], '/api/fsd/stats':['fsd','enabled'],
+    '/api/nag/config':['nag','enabled'],
     '/api/r79/stats':['r79','hw3Enabled'], '/api/summon/stats':['tlssc','tlssc'],
     '/api/blinkA/stats':['blinker','enabled'],
     '/api/driver-monitoring/config':['dms','enabled'],
@@ -144,14 +143,12 @@ async function fetch(url, options = {}) {
     if (key === 'dcas') return response(200, {supported:true,
       dcas:state.features.dcas, addw:state.features.addw,
       mux2Mode:state.mux2Mode, profile:state.mux2Profile,
-      percent:state.mux2Percent, mux2Conflict:state.mux2Conflict});
+      percent:state.mux2Percent});
     return response(200, {[field]:state.features[key], supported:true,
-      hw3Supported:true, profileSupported:true, values:0,
-      apFirst:!!state.fsdApFirst,abortGuard:!!state.fsdAbortGuard,
-      speedProfileOverride:!!state.fsdSpeedProfile,suspendDuringAp:false});
+      hw3Supported:true, profileSupported:true, values:0});
   }
   const updateRoutes = {
-    '/api/nag/update':['nag','enabled'], '/api/fsd/update':['fsd','enabled'],
+    '/api/nag/update':['nag','enabled'],
     '/api/r79/update':['r79','hw3Enabled'],
     '/api/driver-monitoring/config':['dms','enabled'],
     '/api/emo-dnd/config':['dnd','enabled'],
@@ -161,14 +158,6 @@ async function fetch(url, options = {}) {
     '/api/features/s3xy':['s3xy','enabled']
   };
   if (method === 'POST' && Object.hasOwn(updateRoutes, route)) {
-    if (route === '/api/fsd/update') {
-      assert.equal(full.searchParams.get('values'), '0');
-      if (full.searchParams.has('apFirst')) {
-        state.fsdApFirst = full.searchParams.get('apFirst') === '1';
-        state.fsdAbortGuard = full.searchParams.get('abortGuard') === '1';
-        state.fsdSpeedProfile = full.searchParams.get('speedProfileOverride') === '1';
-      }
-    }
     if (route === '/api/dcas-addw/update') {
       if (full.searchParams.has('dcas')) state.features.dcas = full.searchParams.get('dcas') === '1';
       if (full.searchParams.has('addw')) state.features.addw = full.searchParams.get('addw') === '1';
@@ -224,18 +213,13 @@ context.window.__t2canDiagnosticDownload = (path, filename) => diagnosticDownloa
   await element('toggleAutoLaneChange').onclick();
   assert.equal(state.autoLaneChange, true);
   assert.equal(state.autoLaneChangeBus, 2);
-  element('fsdApFirst').checked = true;
-  element('fsdAbortGuard').checked = true;
-  await element('saveFsdAdvanced').onclick();
-  assert.equal(state.fsdApFirst, true);
-  assert.equal(state.fsdAbortGuard, true);
   await element('loadTelemetry').onclick();
   assert.match(element('telemetry').textContent, /胎压 · 1 路 BODY/);
   assert.doesNotMatch(element('telemetry').textContent, /充电口/);
-  assert.equal(element('featureRows').children.length, 12);
+  assert.equal(element('featureRows').children.length, 11);
   assert.equal(element('mux2Controls').hidden, false);
   assert.equal(element('mux2Mode').value, '0');
-  for (const key of ['NAG','FSD 设置','R79 HW3','TLSSC','自动打灯',
+  for (const key of ['NAG','R79 HW3','TLSSC','自动打灯',
     '摄像头 DMS 控制','免打扰组合','DCAS mux0','ADDW mux0',
     'SmartShift','电池预热','S3XY 按钮蓝牙']) {
     const row = element('featureRows').children.find(r => r.children?.[0]?.textContent === key);
