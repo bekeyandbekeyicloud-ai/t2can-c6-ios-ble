@@ -13,6 +13,7 @@ final class BLETransport: NSObject, ObservableObject {
     private var requestCharacteristic: CBCharacteristic?
     private var responseCharacteristic: CBCharacteristic?
     private var nextID: UInt32 = 1
+    private var discoveredP4 = false
     private var pending: Pending?
     private var writeContinuation: CheckedContinuation<Void, Error>?
 
@@ -169,7 +170,7 @@ extension BLETransport: @preconcurrency CBCentralManagerDelegate {
         central.stopScan()
         self.peripheral = peripheral
         let advertisedName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
-        isP4 = (advertisedName ?? peripheral.name)?.hasPrefix("P4-CAN") == true
+        discoveredP4 = (advertisedName ?? peripheral.name)?.hasPrefix("P4-CAN") == true
         peripheral.delegate = self
         statusText = "正在连接…"
         central.connect(peripheral)
@@ -247,6 +248,7 @@ extension BLETransport: @preconcurrency CBPeripheralDelegate {
             return
         }
         isReady = true
+        isP4 = discoveredP4
         isWorking = false
         statusText = "已连接"
     }
