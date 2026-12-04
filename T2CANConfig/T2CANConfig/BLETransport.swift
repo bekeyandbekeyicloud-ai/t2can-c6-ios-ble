@@ -6,6 +6,7 @@ final class BLETransport: NSObject, ObservableObject {
     @Published private(set) var statusText = "等待蓝牙"
     @Published private(set) var isReady = false
     @Published private(set) var isWorking = false
+    @Published private(set) var isP4 = false
 
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
@@ -34,7 +35,8 @@ final class BLETransport: NSObject, ObservableObject {
             return
         }
         isWorking = true
-        statusText = "搜索 T2CAN…"
+        isP4 = false
+        statusText = "搜索 CAN 模块…"
         central.stopScan()
         central.scanForPeripherals(withServices: [T2CANBLEProtocol.service],
                                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
@@ -166,6 +168,8 @@ extension BLETransport: @preconcurrency CBCentralManagerDelegate {
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
         central.stopScan()
         self.peripheral = peripheral
+        let advertisedName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
+        isP4 = (advertisedName ?? peripheral.name)?.hasPrefix("P4-CAN") == true
         peripheral.delegate = self
         statusText = "正在连接…"
         central.connect(peripheral)

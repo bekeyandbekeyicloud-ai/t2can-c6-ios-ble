@@ -26,6 +26,7 @@ public final class MainActivity extends Activity {
     private Button upgrade;
     private boolean otaUploading;
     private T2CanBle ble;
+    private boolean showingP4;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override protected void onCreate(Bundle state) {
@@ -66,6 +67,11 @@ public final class MainActivity extends Activity {
             connect.setText(ready ? "已连接" : "重试");
             connect.setEnabled(!ready && !otaUploading);
             upgrade.setEnabled(ready && !otaUploading);
+            if (ready && ble.isP4Device() != showingP4) {
+                showingP4 = ble.isP4Device();
+                webView.loadUrl(showingP4 ? "file:///android_asset/p4_dashboard.html" :
+                        "file:///android_asset/dashboard.html");
+            }
         }));
         connect.setOnClickListener(v -> beginBluetooth());
         upgrade.setOnClickListener(v -> chooseFirmware());

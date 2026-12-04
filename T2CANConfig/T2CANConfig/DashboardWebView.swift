@@ -3,6 +3,7 @@ import WebKit
 
 struct DashboardWebView: UIViewRepresentable {
     let transport: BLETransport
+    let isP4: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(transport: transport) }
 
@@ -17,17 +18,26 @@ struct DashboardWebView: UIViewRepresentable {
         configuration.userContentController = controller
         let webView = WKWebView(frame: .zero, configuration: configuration)
         context.coordinator.webView = webView
-        if let url = Bundle.main.url(forResource: "dashboard", withExtension: "html") {
+        let resource = isP4 ? "p4_dashboard" : "dashboard"
+        if let url = Bundle.main.url(forResource: resource, withExtension: "html") {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+            context.coordinator.loadedP4 = isP4
         }
         return webView
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {}
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        guard context.coordinator.loadedP4 != isP4 else { return }
+        let resource = isP4 ? "p4_dashboard" : "dashboard"
+        guard let url = Bundle.main.url(forResource: resource, withExtension: "html") else { return }
+        context.coordinator.loadedP4 = isP4
+        webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+    }
 
     final class Coordinator: NSObject, WKScriptMessageHandler {
         let transport: BLETransport
         weak var webView: WKWebView?
+        var loadedP4 = false
 
         init(transport: BLETransport) { self.transport = transport }
 

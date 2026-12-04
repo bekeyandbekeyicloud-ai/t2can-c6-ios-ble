@@ -8,13 +8,13 @@ struct ContentView: View {
 
     var body: some View {
         NavigationStack {
-            DashboardWebView(transport: bluetooth)
+            DashboardWebView(transport: bluetooth, isP4: bluetooth.isP4)
                 .overlay(alignment: .top) {
                     if !bluetooth.isReady {
                         connectionBanner
                     }
                 }
-                .navigationTitle("T2CAN")
+                .navigationTitle(bluetooth.isP4 ? "P4-CAN" : "T2CAN")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {

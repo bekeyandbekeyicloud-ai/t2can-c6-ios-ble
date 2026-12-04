@@ -33,6 +33,7 @@ final class T2CanBle {
     private BluetoothGatt gatt;
     private BluetoothGattCharacteristic requestChar;
     private int mtu = 23;
+    private boolean p4Device;
     private int nextId = 1;
     private Pending pending;
     private OtaTransfer ota;
@@ -194,6 +195,9 @@ final class T2CanBle {
     private final ScanCallback scanCallback = new ScanCallback() {
         @SuppressLint("MissingPermission")
         @Override public void onScanResult(int callbackType, ScanResult result) {
+            String name = result.getScanRecord() == null ? null : result.getScanRecord().getDeviceName();
+            if (name == null) name = result.getDevice().getName();
+            p4Device = name != null && name.startsWith("P4-CAN");
             if (scanner != null) scanner.stopScan(this);
             scanner = null;
             listener.onState("正在连接…", false);
@@ -203,6 +207,8 @@ final class T2CanBle {
             listener.onState("蓝牙扫描失败：" + errorCode, false);
         }
     };
+
+    boolean isP4Device() { return p4Device; }
 
     private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
         @SuppressLint("MissingPermission")

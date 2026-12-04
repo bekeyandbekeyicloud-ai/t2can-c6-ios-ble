@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P4-CAN 蓝牙设置</title>
+<style>
+body{font:15px system-ui,sans-serif;max-width:720px;margin:auto;padding:14px;color:#202124;background:#f5f5f3}
+section{background:white;border-radius:12px;padding:14px;margin:12px 0}
+h1{font-size:21px}h2{font-size:17px;margin:0 0 12px}
+label,button,select{font:inherit}button,select{padding:9px;margin:4px 4px 4px 0}
+button{border:1px solid #aaa;border-radius:8px;background:#fafafa}button:disabled{opacity:.45}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #eee;padding:8px 0}
+.muted{color:#62666c;font-size:13px}.error{color:#a92323}.ok{color:#16744b}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:250px;overflow:auto}
+</style>
+<script>
+// Android needs an in-page bridge; iOS injects the same fetch tunnel at document start.
+if (window.T2CANAndroid) (() => {
+  const pending = new Map(); let last = Promise.resolve(), queued = 0;
+  const decode = s => new TextDecoder().decode(Uint8Array.from(atob(s), c => c.charCodeAt(0)));
+  window.__t2canResolve = (id, status, body64, error64) => {
+    const item = pending.get(id); if (!item) return; pending.delete(id);
+    const error = decode(error64);
+    if (error) item.reject(new Error(error));
+    else item.resolve(new Response(decode(body64), {status, headers:{'Content-Type':'application/json'}}));
+  };
+  window.fetch = (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+    if (!url.pathname.startsWith('/api/')) return Promise.reject(new Error('仅支持蓝牙 API'));
+    if (queued >= 64) return Promise.reject(new Error('蓝牙请求队列已满'));
+    const id = `${Date.now()}-${Math.random()}`; queued++;
+    const request = last.then(() => new Promise((resolve, reject) => {
+      pending.set(id, {resolve, reject});
+      window.T2CANAndroid.request(id, (init.method || 'GET').toUpperCase(), url.pathname + url.search, '');
+    }));
+    last = request.catch(() => {}).finally(() => { queued--; });
+    return request;
+  };
+})();
+</script>
+</head>
+<body>
+<h1>P4-CAN 蓝牙设置</h1><p class="muted">临时功能入口。设置由模块保存；蓝牙断开后仍按已保存配置运行。</p>
+<p id="message" role="status">正在读取模块…</p>
+<section><h2>车型与线路</h2>
+  <p id="currentProfile">—</p>
+  <label>车型 <select id="profile">
+    <option value="1">Model Y L</option><option value="2">Model Y Juniper</option>
+    <option value="3">Model Y Legacy</option><option value="4">Model 3 Highland</option>
+    <option value="5">Model 3 Legacy</option>
+  </select></label>
+  <label id="turnWrap" hidden>转向灯 <select id="turn"><option value="1">拨杆</option><option value="2">无拨杆</option></select></label>
+  <button id="saveProfile">保存车型并重启模块</button>
+  <p class="muted">请按实际车型选择。保存车型会关闭发送并重启模块。</p>
+</section>
+<section><h2>CAN 总开关</h2><p id="masterState">—</p>
+  <button id="masterOn">开启</button><button id="masterOff">关闭</button>
+</section>
+<section><h2>三路 CAN 状态</h2><div id="buses">—</div>
+  <button data-bus="1">查看 1 路报文</button><button data-bus="2">查看 2 路报文</button><button data-bus="3">查看 3 路报文</button>
+  <p class="muted">报文列表是模块选定 ID 的最近快照，不能代替完整抓包。</p><pre id="frames"></pre>
+</section>
+<section><h2>黑匣子</h2><p id="blackboxState">—</p>
+  <button id="blackboxOn">开启记录</button><button id="blackboxOff">关闭记录</button><button id="mark">手动标记</button>
+  <button id="list">刷新事件列表</button><pre id="events"></pre>
+  <p class="muted">完整事件文件请开启诊断 Wi-Fi 后读取。存储未初始化时，开启会返回错误。</p>
+</section>
+<section><h2>诊断 Wi-Fi</h2><p id="wifiState">默认关闭；仅需要导出黑匣子或日志时开启。</p>
+  <button id="wifiStart">开启诊断 Wi-Fi</button>
+  <p class="muted">无设备连接后约 10 分钟关闭。网络密码由模块配置，App 不显示密码。</p>
+</section>
+<section><h2>固件更新</h2><p class="muted">使用 App 顶部“升级固件”选择 P4 固件镜像，通过蓝牙上传。</p></section>
+<script>
+const $ = id => document.getElementById(id);
+const message = (text, failed = false) => { $('message').textContent = text; $('message').className = failed ? 'error' : 'ok'; };
+async function api(path, method = 'GET') {
+  const response = await fetch(path, {method, cache:'no-store'});
+  let data; try { data = await response.json(); } catch { data = {}; }
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
+async function run(action, success) { try { if (await action() !== false) message(success || '已更新'); } catch (error) { message(error.message, true); } }
+async function profile() {
+  const p = await api('/api/profile/status');
+  $('currentProfile').textContent = p.setupMode ? '待选车型；CAN 发送已关闭' :
+    `${p.profileName} · ${p.topologyName} · 1 路 ${p.canA} / 2 路 ${p.canB} / 3 路 ${p.canExtra}`;
+  $('profile').value = String(p.profile || 1);
+  $('turnWrap').hidden = Number($('profile').value) !== 4;
+  if (p.turn === 1 || p.turn === 2) $('turn').value = String(p.turn);
+  $('saveProfile').disabled = !!p.nvsError;
+}
+async function master() {
+  const s = await api('/api/can/master');
+  $('masterState').textContent = s.enabled ? '已开启' : '已关闭';
+  $('masterOn').disabled = !!s.enabled;
+  $('masterOff').disabled = !s.enabled;
+}
+async function buses() {
+  const s = await api('/api/can/live');
+  $('buses').replaceChildren(...(s.buses || []).map(b => {
+    const row = document.createElement('div'); row.className = 'row';
+    row.textContent = `${b.physical} 路 ${b.role} · ${b.online ? '在线' : '离线'} · RX ${b.rx} / TX ${b.tx} · Bus Off ${b.busOff}`;
+    return row;
+  }));
+}
+async function blackbox() {
+  const s = await api('/api/blackbox/status');
+  $('blackboxState').textContent = `${s.enabled ? '记录开启' : '记录关闭'} · 存储 ${s.storage ? '就绪' : '未就绪'} · 捕获 ${s.captures} · 丢弃 ${s.drops}`;
+  $('blackboxOn').disabled = !!s.enabled;
+  $('blackboxOff').disabled = !s.enabled;
+  $('mark').disabled = !s.enabled;
+}
+async function refresh() { try { await profile(); await master(); await buses(); await blackbox(); message('已连接 P4-CAN'); } catch (e) { message(e.message, true); } }
+$('profile').onchange = () => { $('turnWrap').hidden = $('profile').value !== '4'; };
+$('saveProfile').onclick = () => run(async () => {
+  const id = Number($('profile').value), topology = id === 1 ? 1 : 2;
+  const params = new URLSearchParams({profile:String(id), topology:String(topology)});
+  if (id === 4) params.set('turn', $('turn').value);
+  if (!confirm('确认实际车型及三路 CAN 角色？模块将重启。')) return false;
+  await api('/api/profile/select?' + params, 'POST');
+}, '车型已保存，等待模块重启');
+$('masterOn').onclick = () => run(async () => {
+  if (!confirm('确认车型和三路 CAN 接线后开启发送？')) return false;
+  await api('/api/can/master?enabled=1', 'POST'); await master();
+}, '总开关已开启');
+$('masterOff').onclick = () => run(async () => { await api('/api/can/master?enabled=0', 'POST'); await master(); }, '总开关已关闭');
+document.querySelectorAll('[data-bus]').forEach(button => button.onclick = () => run(async () => {
+  const s = await api('/api/can/frames?bus=' + button.dataset.bus);
+  $('frames').textContent = `${s.physical} 路 ${s.role}\n` +
+    (s.frames || []).map(f => `${f.id.toString(16).toUpperCase().padStart(3,'0')}  ${f.hex}  ${f.ageMs}ms`).join('\n');
+}, '报文已更新'));
+$('blackboxOn').onclick = () => run(async () => { await api('/api/blackbox/enable?enabled=1', 'POST'); await blackbox(); }, '黑匣子已开启');
+$('blackboxOff').onclick = () => run(async () => { await api('/api/blackbox/enable?enabled=0', 'POST'); await blackbox(); }, '黑匣子已关闭');
+$('mark').onclick = () => run(async () => { await api('/api/blackbox/mark', 'POST'); await blackbox(); }, '已标记');
+$('list').onclick = () => run(async () => { const s = await api('/api/blackbox/list'); $('events').textContent = JSON.stringify(s, null, 2); }, '事件列表已更新');
+$('wifiStart').onclick = () => run(async () => {
+  const s = await api('/api/wifi/diagnostic/start', 'POST');
+  $('wifiState').textContent = `SSID ${s.ssid} · 地址 ${s.ip} · ${s.networkState}`;
+}, '诊断 Wi-Fi 已开启');
+refresh(); setInterval(() => { if (!document.hidden) buses().catch(() => {}); }, 3000);
+</script>
+</body></html>
