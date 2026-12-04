@@ -6,6 +6,8 @@ on:
     branches: [main, integration/p4-android-ble-ota]
     paths:
       - 'Android/**'
+      - 'tests/p4_dashboard_smoke.js'
+      - 'T2CANConfig/T2CANConfig/Resources/p4_dashboard.html'
       - '.github/workflows/build-apk.yml'
 
 jobs:
@@ -14,6 +16,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Check P4 dashboard API contract
+        run: node tests/p4_dashboard_smoke.js
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
