@@ -198,6 +198,8 @@ const context = vm.createContext({
 for (const match of iosPage.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
   new vm.Script(match[1], {filename: 'p4_dashboard.html'}).runInContext(context);
 }
+const diagnosticDownloads = [];
+context.window.__t2canDiagnosticDownload = (path, filename) => diagnosticDownloads.push({path,filename});
 
 (async () => {
   await context.refresh();
@@ -277,6 +279,11 @@ for (const match of iosPage.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
   await element('blackboxOn').onclick();
   assert.equal(state.recording, true);
   await element('mark').onclick();
+  await element('list').onclick();
+  assert.equal(element('diagnosticFiles').children.length, 2);
+  element('diagnosticFiles').children[0].onclick();
+  assert.deepEqual(diagnosticDownloads[0],
+    {path:'/api/blackbox/file?slot=0&type=log',filename:'event-0.log'});
   await element('list').onclick();
   assert.match(element('events').textContent, /manual/);
 

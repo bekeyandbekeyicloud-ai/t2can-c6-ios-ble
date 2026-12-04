@@ -98,12 +98,18 @@ if (window.T2CANAndroid) (() => {
   <button id="blackboxOn">开启记录</button><button id="blackboxOff">关闭记录</button><button id="mark">手动标记</button>
   <button id="storageInit" hidden>初始化黑匣子存储</button>
   <button id="list">刷新事件列表</button><pre id="events"></pre>
-  <p class="muted">完整事件文件请开启诊断 Wi-Fi 后读取。初始化存储会格式化 FFat 并清除其中原有文件。</p>
+  <div id="diagnosticFiles"></div>
+  <p class="muted">完整事件文件：先开启诊断 Wi-Fi，手动将手机连到模块热点，再点击下方下载。初始化存储会格式化 FFat 并清除其中原有文件。</p>
 </section>
 <section><h2>诊断 Wi-Fi</h2><p id="wifiState">默认关闭；仅需要导出黑匣子或日志时开启。</p>
   <button id="wifiStart">开启诊断 Wi-Fi</button>
   <label>设置新密码（8–63 字节） <input id="wifiPassword" type="password" autocomplete="new-password"></label>
   <button id="wifiSavePassword">保存密码</button><button id="wifiOpen">清除密码，设为开放网络</button>
+  <div id="diagnosticLogs"><button data-diag="/api/system/boot-capture.csv">启动日志</button>
+    <button data-diag="/api/system/can-errors.json">CAN 错误</button>
+    <button data-diag="/api/system/cana-tx.csv">CAN A 发送</button>
+    <button data-diag="/api/system/canb-tx.csv">CAN B 发送</button>
+    <button data-diag="/api/s3xy/log.csv">S3XY 日志</button></div>
   <p class="muted">无设备连接后约 10 分钟关闭。App 不读取已保存的密码。</p>
 </section>
 <section><h2>固件更新</h2><p class="muted">使用 App 顶部“升级固件”选择 P4 固件镜像，通过蓝牙上传。</p></section>
@@ -151,9 +157,9 @@ async function blackbox() {
   $('mark').disabled = !s.enabled;
   $('storageInit').hidden = !!s.storage;
 }
-let wifiSsid = '';
+let wifiSsid = '', wifiIp = '';
 async function wifi() {
-  const s = await api('/api/wifi/status'); wifiSsid = s.ssid || '';
+  const s = await api('/api/wifi/status'); wifiSsid = s.ssid || ''; wifiIp = s.ip || '';
   $('wifiState').textContent = `${s.ssid} · ${s.passwordRequired ? '需要密码' : '开放网络'} · ${s.networkState}`;
 }
 const featureSpecs = [
@@ -384,7 +390,33 @@ $('storageInit').onclick = () => run(async () => {
   await api('/api/blackbox/storage/init?confirm=INIT_BLACKBOX_STORAGE', 'POST');
   await blackbox();
 }, '黑匣子存储已初始化');
-$('list').onclick = () => run(async () => { const s = await api('/api/blackbox/list'); $('events').textContent = JSON.stringify(s, null, 2); }, '事件列表已更新');
+$('list').onclick = () => run(async () => {
+  const s = await api('/api/blackbox/list');
+  $('events').textContent = JSON.stringify(s, null, 2);
+  const buttons = [];
+  for (const event of s) {
+    if (!Number.isInteger(event.slot) || event.slot < 0 || event.slot > 4) continue;
+    for (const type of ['log','json']) {
+      const button = document.createElement('button');
+      button.textContent = `事件 ${event.slot} · ${type}`;
+      button.onclick = () => diagnosticDownload(`/api/blackbox/file?slot=${event.slot}&type=${type}`,
+        `event-${event.slot}.${type}`);
+      buttons.push(button);
+    }
+  }
+  $('diagnosticFiles').replaceChildren(...buttons);
+}, '事件列表已更新');
+function diagnosticDownload(path, filename) {
+  if (wifiIp !== '192.168.4.1') { message('先开启诊断 Wi-Fi 并读取模块地址', true); return; }
+  if (!confirm(`确认手机已连接 ${wifiSsid} 热点，下载 ${filename}？`)) return;
+  if (window.T2CANAndroid) window.T2CANAndroid.downloadDiagnostic(path, filename);
+  else if (window.__t2canDiagnosticDownload) window.__t2canDiagnosticDownload(path, filename);
+  else message('当前 App 不支持诊断下载', true);
+}
+document.querySelectorAll('[data-diag]').forEach(button => button.onclick = () => {
+  const path = button.dataset.diag;
+  diagnosticDownload(path, path.split('/').pop());
+});
 $('wifiStart').onclick = () => run(async () => {
   const s = await api('/api/wifi/diagnostic/start', 'POST');
   $('wifiState').textContent = `SSID ${s.ssid} · 地址 ${s.ip} · ${s.passwordRequired ? '需要密码' : '开放网络'} · ${s.networkState}`;

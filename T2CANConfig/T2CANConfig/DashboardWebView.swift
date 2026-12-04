@@ -10,6 +10,7 @@ struct DashboardWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let controller = WKUserContentController()
         controller.add(context.coordinator, name: "bleFetch")
+        controller.add(context.coordinator, name: "diagnosticDownload")
         controller.addUserScript(WKUserScript(
             source: Self.bridgeScript,
             injectionTime: .atDocumentStart,
@@ -43,6 +44,14 @@ struct DashboardWebView: UIViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController,
                                    didReceive message: WKScriptMessage) {
+            if message.name == "diagnosticDownload" {
+                guard loadedP4, let item = message.body as? [String: String],
+                      let path = item["path"], let name = item["filename"],
+                      Self.diagnosticPathAllowed(path),
+                      name.range(of: #"^[A-Za-z0-9_.-]{1,80}$"#, options: .regularExpression) != nil else { return }
+                Task { @MainActor in await downloadDiagnostic(path: path, filename: name) }
+                return
+            }
             guard message.name == "bleFetch",
                   let object = message.body as? [String: Any],
                   let callbackID = object["id"] as? String,
@@ -62,6 +71,39 @@ struct DashboardWebView: UIViewRepresentable {
             }
         }
 
+        private static func diagnosticPathAllowed(_ path: String) -> Bool {
+            if path.range(of: #"^/api/blackbox/file\?slot=[0-4]&type=(log|json)$"#,
+                          options: .regularExpression) != nil { return true }
+            return ["/api/system/boot-capture.csv", "/api/system/can-errors.json",
+                    "/api/system/cana-tx.csv", "/api/system/canb-tx.csv",
+                    "/api/s3xy/log.csv"].contains(path)
+        }
+
+        @MainActor private func downloadDiagnostic(path: String, filename: String) async {
+            guard let url = URL(string: "http://192.168.4.1" + path) else { return }
+            do {
+                let (temporary, response) = try await URLSession.shared.download(from: url)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                    throw URLError(.badServerResponse)
+                }
+                let saved = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+                try? FileManager.default.removeItem(at: saved)
+                try FileManager.default.moveItem(at: temporary, to: saved)
+                guard let controller = webView?.window?.rootViewController else { return }
+                let share = UIActivityViewController(activityItems: [saved], applicationActivities: nil)
+                if let popover = share.popoverPresentationController {
+                    popover.sourceView = webView
+                    popover.sourceRect = webView?.bounds ?? .zero
+                }
+                controller.present(share, animated: true)
+            } catch {
+                let alert = UIAlertController(title: "诊断下载失败", message: error.localizedDescription,
+                                              preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "确定", style: .default))
+                webView?.window?.rootViewController?.present(alert, animated: true)
+            }
+        }
+
         private func resolve(_ id: String, status: Int, data: Data, error: String?) {
             let body64 = data.base64EncodedString()
             let error64 = Data((error ?? "").utf8).base64EncodedString()
@@ -73,6 +115,8 @@ struct DashboardWebView: UIViewRepresentable {
     private static let bridgeScript = #"""
     (() => {
       const pending = new Map();
+      window.__t2canDiagnosticDownload = (path, filename) =>
+        window.webkit.messageHandlers.diagnosticDownload.postMessage({path, filename});
       let lastRequest = Promise.resolve();
       let queued = 0;
       const decode = value => new TextDecoder().decode(Uint8Array.from(atob(value), c => c.charCodeAt(0)));

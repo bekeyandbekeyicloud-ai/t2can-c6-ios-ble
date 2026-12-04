@@ -17,6 +17,9 @@ import android.widget.*;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 public final class MainActivity extends Activity {
@@ -27,6 +30,7 @@ public final class MainActivity extends Activity {
     private boolean otaUploading;
     private T2CanBle ble;
     private boolean showingP4;
+    private String diagnosticPath;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override protected void onCreate(Bundle state) {
@@ -116,6 +120,13 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 102) {
+            final String path = diagnosticPath;
+            diagnosticPath = null;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null && path != null)
+                downloadDiagnosticTo(data.getData(), path);
+            return;
+        }
         if (requestCode != 101 || resultCode != RESULT_OK || data == null ||
                 data.getData() == null || otaUploading) return;
         final Uri uri = data.getData();
@@ -160,6 +171,50 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> ble.request(method, path, body.getBytes(StandardCharsets.UTF_8),
                     (code, data, error) -> resolve(id, code, data, error)));
         }
+        @JavascriptInterface public void downloadDiagnostic(String path, String filename) {
+            runOnUiThread(() -> {
+                if (!showingP4 || !diagnosticPathAllowed(path) ||
+                        !filename.matches("[A-Za-z0-9_.-]{1,80}")) {
+                    status.setText("无效诊断文件"); return;
+                }
+                diagnosticPath = path;
+                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType(path.endsWith(".json") || path.contains("type=json") ?
+                        "application/json" : "text/plain");
+                intent.putExtra(Intent.EXTRA_TITLE, filename);
+                startActivityForResult(intent, 102);
+            });
+        }
+    }
+
+    private static boolean diagnosticPathAllowed(String path) {
+        return path.matches("/api/blackbox/file\\?slot=[0-4]&type=(log|json)") ||
+                path.matches("/api/system/(boot-capture\\.csv|can-errors\\.json|cana-tx\\.csv|canb-tx\\.csv)") ||
+                path.equals("/api/s3xy/log.csv");
+    }
+
+    private void downloadDiagnosticTo(Uri destination, String path) {
+        status.setText("正在通过诊断 Wi-Fi 下载…");
+        new Thread(() -> {
+            HttpURLConnection connection = null;
+            try {
+                connection = (HttpURLConnection) new URL("http://192.168.4.1" + path).openConnection();
+                connection.setConnectTimeout(5000);
+                connection.setReadTimeout(30000);
+                if (connection.getResponseCode() != 200)
+                    throw new IllegalStateException("HTTP " + connection.getResponseCode());
+                try (InputStream input = connection.getInputStream();
+                     OutputStream output = getContentResolver().openOutputStream(destination)) {
+                    if (output == null) throw new IllegalStateException("无法保存文件");
+                    byte[] buffer = new byte[8192]; int count;
+                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                }
+                runOnUiThread(() -> status.setText("诊断文件已保存"));
+            } catch (Exception error) {
+                runOnUiThread(() -> status.setText("诊断下载失败：" + error.getMessage()));
+            } finally { if (connection != null) connection.disconnect(); }
+        }, "DiagnosticDownload").start();
     }
 
     private void resolve(String id, int code, byte[] body, String error) {

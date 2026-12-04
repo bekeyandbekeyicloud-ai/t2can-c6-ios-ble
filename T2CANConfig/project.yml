@@ -20,10 +20,15 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: T2CAN
         INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: 通过蓝牙连接 T2CAN 模块并读取或保存车辆功能设置。
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: 仅在诊断模式下载 P4 模块的黑匣子和日志文件。
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
+    info:
+      properties:
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
 schemes:
   T2CANConfig:
     build:
