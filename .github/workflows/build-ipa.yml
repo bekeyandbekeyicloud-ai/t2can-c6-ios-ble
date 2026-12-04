@@ -40,6 +40,9 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/T2CANConfig.app Payload/
+          plist=Payload/T2CANConfig.app/Info.plist
+          test "$(plutil -extract NSAppTransportSecurity.NSAllowsLocalNetworking raw -o - "$plist")" = true
+          plutil -extract NSLocalNetworkUsageDescription raw -o - "$plist"
           zip -qry T2CANConfig-unsigned.ipa Payload
           shasum -a 256 T2CANConfig-unsigned.ipa > T2CANConfig-unsigned.ipa.sha256
       - uses: actions/upload-artifact@v4
