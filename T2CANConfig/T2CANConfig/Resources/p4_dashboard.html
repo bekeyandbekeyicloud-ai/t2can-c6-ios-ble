@@ -64,6 +64,13 @@ if (window.T2CANAndroid) (() => {
   <p class="muted">只显示当前车型支持的功能。读取后才可修改；设置保存在模块中。</p>
   <button id="loadFeatures">读取功能设置</button><p id="featureProgress">尚未读取</p>
   <div id="featureRows"></div>
+  <div id="mux2Controls" hidden><h2>DCAS/ADDW mux2</h2>
+    <p class="muted">仅当前车型支持时可用。默认保留原车报文；模式 1 需开启 DCAS，模式 2 需关闭 DCAS。</p>
+    <label>模式 <select id="mux2Mode"><option value="0">原车</option><option value="1">速度档位</option><option value="2">偏移百分比</option></select></label>
+    <label>档位 <select id="mux2Profile"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></label>
+    <label>百分比 <select id="mux2Percent"><option value="0">0%</option><option value="5">5%</option><option value="10">10%</option></select></label>
+    <button id="saveMux2">保存 mux2 设置</button><p id="mux2Status" class="muted"></p>
+  </div>
 </section>
 <section><h2>黑匣子</h2><p id="blackboxState">—</p>
   <button id="blackboxOn">开启记录</button><button id="blackboxOff">关闭记录</button><button id="mark">手动标记</button>
@@ -143,6 +150,14 @@ const featureSpecs = [
 ];
 const featureSaved = new Map();
 const featureButtons = new Map();
+function showMux2(data) {
+  $('mux2Controls').hidden = data.supported === false;
+  if (data.supported === false) return;
+  $('mux2Mode').value = String(data.mux2Mode);
+  $('mux2Profile').value = String(data.profile);
+  $('mux2Percent').value = String(data.percent);
+  $('mux2Status').textContent = data.mux2Conflict ? 'FSD 按钮或速度档位设置与非原车 mux2 模式冲突。' : '';
+}
 async function loadFeatures() {
   if (!profileReady) return;
   $('loadFeatures').disabled = true;
@@ -150,12 +165,14 @@ async function loadFeatures() {
   const rows = [];
   const fetched = new Map();
   featureSaved.clear(); featureButtons.clear();
+  $('mux2Controls').hidden = true;
   let completed = 0;
   for (const spec of featureSpecs) {
     try {
       if (!fetched.has(spec.get)) fetched.set(spec.get, await api(spec.get));
       const data = fetched.get(spec.get);
       featureSaved.set(spec.key, data);
+      if (spec.key === 'dcas') showMux2(data);
       if (spec.support && data[spec.support] === false) {
         completed++;
         $('featureProgress').textContent = `已读取 ${completed}/${featureSpecs.length} 项`;
@@ -197,8 +214,24 @@ async function toggleFeature(spec) {
     const button = featureButtons.get(peer.key);
     if (button) button.textContent = updated[peer.field] ? '关闭' : '开启';
   }
+  if (spec.get === '/api/dcas-addw/stats') showMux2(updated);
 }
 $('loadFeatures').onclick = () => run(loadFeatures, '功能设置已读取');
+$('saveMux2').onclick = () => run(async () => {
+  const saved = featureSaved.get('dcas');
+  if (!profileReady || !saved || saved.supported === false) throw new Error('请重新读取当前车型的功能设置');
+  const mode = Number($('mux2Mode').value);
+  const profile = Number($('mux2Profile').value);
+  const percent = Number($('mux2Percent').value);
+  if (![0,1,2].includes(mode) || ![0,1,2,3,4].includes(profile) || ![0,5,10].includes(percent)) throw new Error('mux2 参数无效');
+  if ((mode === 1 && !saved.dcas) || (mode === 2 && saved.dcas)) throw new Error('当前 DCAS 开关与所选 mux2 模式不匹配');
+  if (mode !== 0 && saved.mux2Conflict) throw new Error('FSD 按钮或速度档位设置与 mux2 冲突');
+  if (mode !== 0 && !confirm('开启 mux2 报文修改？仅当前车型支持且 CAN 总开关开启时执行。')) return false;
+  const params = new URLSearchParams({mux2Mode:String(mode),profile:String(profile),percent:String(percent)});
+  await api('/api/dcas-addw/update?' + params, 'POST');
+  const updated = await api('/api/dcas-addw/stats');
+  featureSaved.set('dcas', updated); featureSaved.set('addw', updated); showMux2(updated);
+}, 'mux2 设置已保存');
 async function refresh() { try { await profile(); await master(); await buses(); await blackbox(); await wifi(); message('已连接 P4-CAN'); } catch (e) { message(e.message, true); } }
 $('profile').onchange = () => { $('turnWrap').hidden = $('profile').value !== '4'; };
 $('saveProfile').onclick = () => run(async () => {

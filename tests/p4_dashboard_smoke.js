@@ -35,7 +35,8 @@ const state = {
   masterError: false, busError: false, setupMode: false,
   features: {nag:false, fsd:false, r79:false, tlssc:false, blinker:false,
     dms:false, dnd:false, dcas:false, addw:false, shift:false,
-    preheat:false, s3xy:false}
+    preheat:false, s3xy:false}, mux2Mode:0, mux2Profile:1, mux2Percent:10,
+  mux2Conflict:false
 };
 const calls = [];
 const response = (status, body) => ({
@@ -114,7 +115,9 @@ async function fetch(url, options = {}) {
   if (featureRoutes[route] && method === 'GET') {
     const [key, field] = featureRoutes[route];
     if (key === 'dcas') return response(200, {supported:true,
-      dcas:state.features.dcas, addw:state.features.addw});
+      dcas:state.features.dcas, addw:state.features.addw,
+      mux2Mode:state.mux2Mode, profile:state.mux2Profile,
+      percent:state.mux2Percent, mux2Conflict:state.mux2Conflict});
     return response(200, {[field]:state.features[key], supported:true,
       hw3Supported:true, profileSupported:true, values:0});
   }
@@ -131,8 +134,13 @@ async function fetch(url, options = {}) {
   if (method === 'POST' && Object.hasOwn(updateRoutes, route)) {
     if (route === '/api/fsd/update') assert.equal(full.searchParams.get('values'), '0');
     if (route === '/api/dcas-addw/update') {
-      const key = full.searchParams.has('dcas') ? 'dcas' : 'addw';
-      state.features[key] = full.searchParams.get(key) === '1';
+      if (full.searchParams.has('dcas')) state.features.dcas = full.searchParams.get('dcas') === '1';
+      if (full.searchParams.has('addw')) state.features.addw = full.searchParams.get('addw') === '1';
+      if (full.searchParams.has('mux2Mode')) {
+        state.mux2Mode = Number(full.searchParams.get('mux2Mode'));
+        state.mux2Profile = Number(full.searchParams.get('profile'));
+        state.mux2Percent = Number(full.searchParams.get('percent'));
+      }
     } else {
       const [key, field] = updateRoutes[route];
       state.features[key] = full.searchParams.get(field) === '1';
@@ -168,6 +176,8 @@ for (const match of iosPage.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
 
   await element('loadFeatures').onclick();
   assert.equal(element('featureRows').children.length, 12);
+  assert.equal(element('mux2Controls').hidden, false);
+  assert.equal(element('mux2Mode').value, '0');
   for (const key of ['NAG','FSD 设置','R79 HW3','TLSSC','自动打灯',
     '摄像头 DMS 控制','免打扰组合','DCAS mux0','ADDW mux0',
     'SmartShift','电池预热','S3XY 按钮蓝牙']) {
@@ -181,6 +191,15 @@ for (const match of iosPage.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
   assert(Object.values(state.features).every(Boolean));
   assert(calls.some(call => call.includes('POST /api/emo-dnd/config?enabled=1')));
   assert(calls.some(call => call.includes('POST /api/dcas-addw/update?dcas=1')));
+  element('mux2Mode').value = '1'; element('mux2Profile').value = '4';
+  element('mux2Percent').value = '5';
+  const beforeMux2 = calls.length;
+  await element('saveMux2').onclick();
+  assert.equal(state.mux2Mode, 1);
+  assert.equal(state.mux2Profile, 4);
+  assert.equal(state.mux2Percent, 5);
+  assert.equal(calls.slice(beforeMux2).filter(call => call.startsWith('GET ')).length, 1);
+  assert(calls.some(call => call.includes('POST /api/dcas-addw/update?mux2Mode=1&profile=4&percent=5')));
 
   state.setupMode = true;
   await context.profile(); await context.master();
