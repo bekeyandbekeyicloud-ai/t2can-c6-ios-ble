@@ -83,7 +83,7 @@ async function run(action, success) { try { if (await action() !== false) messag
 async function profile() {
   const p = await api('/api/profile/status');
   $('currentProfile').textContent = p.setupMode ? '待选车型；CAN 发送已关闭' :
-    `${p.profileName} · ${p.topologyName} · 1 路 ${p.canA} / 2 路 ${p.canB} / 3 路 ${p.canExtra}`;
+    `${p.profileName} · ${p.topologyName}`;
   $('profile').value = String(p.profile || 1);
   $('turnWrap').hidden = Number($('profile').value) !== 4;
   if (p.turn === 1 || p.turn === 2) $('turn').value = String(p.turn);
