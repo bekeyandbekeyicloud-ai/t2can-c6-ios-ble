@@ -62,12 +62,15 @@ if (window.T2CANAndroid) (() => {
 </section>
 <section><h2>黑匣子</h2><p id="blackboxState">—</p>
   <button id="blackboxOn">开启记录</button><button id="blackboxOff">关闭记录</button><button id="mark">手动标记</button>
+  <button id="storageInit" hidden>初始化黑匣子存储</button>
   <button id="list">刷新事件列表</button><pre id="events"></pre>
-  <p class="muted">完整事件文件请开启诊断 Wi-Fi 后读取。存储未初始化时，开启会返回错误。</p>
+  <p class="muted">完整事件文件请开启诊断 Wi-Fi 后读取。初始化存储会格式化 FFat 并清除其中原有文件。</p>
 </section>
 <section><h2>诊断 Wi-Fi</h2><p id="wifiState">默认关闭；仅需要导出黑匣子或日志时开启。</p>
   <button id="wifiStart">开启诊断 Wi-Fi</button>
-  <p class="muted">无设备连接后约 10 分钟关闭。网络密码由模块配置，App 不显示密码。</p>
+  <label>设置新密码（8–63 字节） <input id="wifiPassword" type="password" autocomplete="new-password"></label>
+  <button id="wifiSavePassword">保存密码</button><button id="wifiOpen">清除密码，设为开放网络</button>
+  <p class="muted">无设备连接后约 10 分钟关闭。App 不读取已保存的密码。</p>
 </section>
 <section><h2>固件更新</h2><p class="muted">使用 App 顶部“升级固件”选择 P4 固件镜像，通过蓝牙上传。</p></section>
 <script>
@@ -109,8 +112,14 @@ async function blackbox() {
   $('blackboxOn').disabled = !!s.enabled;
   $('blackboxOff').disabled = !s.enabled;
   $('mark').disabled = !s.enabled;
+  $('storageInit').hidden = !!s.storage;
 }
-async function refresh() { try { await profile(); await master(); await buses(); await blackbox(); message('已连接 P4-CAN'); } catch (e) { message(e.message, true); } }
+let wifiSsid = '';
+async function wifi() {
+  const s = await api('/api/wifi/status'); wifiSsid = s.ssid || '';
+  $('wifiState').textContent = `${s.ssid} · ${s.passwordRequired ? '需要密码' : '开放网络'} · ${s.networkState}`;
+}
+async function refresh() { try { await profile(); await master(); await buses(); await blackbox(); await wifi(); message('已连接 P4-CAN'); } catch (e) { message(e.message, true); } }
 $('profile').onchange = () => { $('turnWrap').hidden = $('profile').value !== '4'; };
 $('saveProfile').onclick = () => run(async () => {
   const id = Number($('profile').value), topology = id === 1 ? 1 : 2;
@@ -132,11 +141,30 @@ document.querySelectorAll('[data-bus]').forEach(button => button.onclick = () =>
 $('blackboxOn').onclick = () => run(async () => { await api('/api/blackbox/enable?enabled=1', 'POST'); await blackbox(); }, '黑匣子已开启');
 $('blackboxOff').onclick = () => run(async () => { await api('/api/blackbox/enable?enabled=0', 'POST'); await blackbox(); }, '黑匣子已关闭');
 $('mark').onclick = () => run(async () => { await api('/api/blackbox/mark', 'POST'); await blackbox(); }, '已标记');
+$('storageInit').onclick = () => run(async () => {
+  if (!confirm('初始化会格式化 FFat，并删除其中所有原有文件。确定继续？')) return false;
+  await api('/api/blackbox/storage/init?confirm=INIT_BLACKBOX_STORAGE', 'POST');
+  await blackbox();
+}, '黑匣子存储已初始化');
 $('list').onclick = () => run(async () => { const s = await api('/api/blackbox/list'); $('events').textContent = JSON.stringify(s, null, 2); }, '事件列表已更新');
 $('wifiStart').onclick = () => run(async () => {
   const s = await api('/api/wifi/diagnostic/start', 'POST');
-  $('wifiState').textContent = `SSID ${s.ssid} · 地址 ${s.ip} · ${s.networkState}`;
+  $('wifiState').textContent = `SSID ${s.ssid} · 地址 ${s.ip} · ${s.passwordRequired ? '需要密码' : '开放网络'} · ${s.networkState}`;
 }, '诊断 Wi-Fi 已开启');
+$('wifiSavePassword').onclick = () => run(async () => {
+  const password = $('wifiPassword').value;
+  const bytes = new TextEncoder().encode(password).length;
+  if (bytes < 8 || bytes > 63) throw new Error('密码必须为 8–63 字节');
+  if (!wifiSsid) throw new Error('请先读取 Wi-Fi 状态');
+  await api('/api/wifi/apply?' + new URLSearchParams({ssid:wifiSsid, password}), 'POST');
+  $('wifiPassword').value = ''; await wifi();
+}, '诊断 Wi-Fi 密码已保存');
+$('wifiOpen').onclick = () => run(async () => {
+  if (!wifiSsid) throw new Error('请先读取 Wi-Fi 状态');
+  if (!confirm('清除诊断 Wi-Fi 密码后，附近设备可连接此网络。确定继续？')) return false;
+  await api('/api/wifi/apply?' + new URLSearchParams({ssid:wifiSsid, open:'1'}), 'POST');
+  $('wifiPassword').value = ''; await wifi();
+}, '诊断 Wi-Fi 已设为开放网络');
 refresh(); setInterval(() => { if (!document.hidden) buses().catch(() => {}); }, 3000);
 </script>
 </body></html>
