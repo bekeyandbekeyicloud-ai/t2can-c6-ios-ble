@@ -3,7 +3,7 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, integration/p4-android-ble-ota]
     paths:
       - 'Android/**'
       - '.github/workflows/build-apk.yml'
@@ -22,6 +22,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
+      - name: Check BLE OTA frame format
+        working-directory: Android/T2CANConfig
+        run: |
+          mkdir -p /tmp/t2can-ota-test
+          javac -d /tmp/t2can-ota-test \
+            app/src/main/java/ai/bekey/t2canconfig/T2CanOtaFrames.java \
+            tests/OtaFramesSmoke.java
+          java -cp /tmp/t2can-ota-test ai.bekey.t2canconfig.OtaFramesSmoke
       - name: Build installable debug APK
         working-directory: Android/T2CANConfig
         run: gradle --no-daemon lintDebug assembleDebug
@@ -32,3 +40,4 @@ jobs:
             Android/T2CANConfig/app/build/outputs/apk/debug/app-debug.apk
             Android/T2CANConfig/app/build/reports/lint-results-debug.html
           if-no-files-found: error
+
