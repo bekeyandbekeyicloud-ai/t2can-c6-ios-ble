@@ -64,6 +64,14 @@ if (window.T2CANAndroid) (() => {
   <p class="muted">只显示当前车型支持的功能。读取后才可修改；设置保存在模块中。</p>
   <button id="loadFeatures">读取功能设置</button><p id="featureProgress">尚未读取</p>
   <div id="featureRows"></div>
+  <div id="specialControls" hidden>
+    <h2>独有功能设置</h2>
+    <div id="replay331" hidden class="row"><span>0x331 缓存回放</span><button id="toggle331">—</button></div>
+    <div id="continuousAp" hidden class="row"><span>连续 AP</span>
+      <select id="continuousApMethod"><option value="0">不指定手势</option><option value="1">拨杆双击</option><option value="2">滚轮单击</option><option value="3">滚轮双击</option></select>
+      <button id="toggleContinuousAp">—</button></div>
+    <p class="muted">开启后仍受当前车型、CAN 总开关和新鲜报文条件约束。</p>
+  </div>
   <div id="mux2Controls" hidden><h2>DCAS/ADDW mux2</h2>
     <p class="muted">仅当前车型支持时可用。默认保留原车报文；模式 1 需开启 DCAS，模式 2 需关闭 DCAS。</p>
     <label>模式 <select id="mux2Mode"><option value="0">原车</option><option value="1">速度档位</option><option value="2">偏移百分比</option></select></label>
@@ -155,6 +163,28 @@ const featureSpecs = [
 ];
 const featureSaved = new Map();
 const featureButtons = new Map();
+let specialSaved = {};
+async function loadSpecial() {
+  $('specialControls').hidden = false;
+  try {
+    const data = await api('/api/service-mode/stats'); specialSaved.replay331 = data;
+    $('replay331').hidden = false;
+    $('toggle331').textContent = data.replay331Enabled ? '关闭' : '开启';
+  } catch (error) { $('replay331').hidden = true; }
+  try {
+    const data = await api('/api/continuous-ap/config'); specialSaved.continuousAp = data;
+    $('continuousAp').hidden = data.supported === false;
+    if (data.supported !== false) {
+      $('continuousApMethod').value = String(data.method);
+      for (const [id,field] of [['1','stalkSupported'],['2','scrollSingleSupported'],['3','scrollDoubleSupported']]) {
+        const option = [...$('continuousApMethod').options].find(item => item.value === id);
+        if (option) option.disabled = data[field] === false;
+      }
+      $('toggleContinuousAp').textContent = data.enabled ? '关闭' : '开启';
+    }
+  } catch (error) { $('continuousAp').hidden = true; }
+  $('specialControls').hidden = $('replay331').hidden && $('continuousAp').hidden;
+}
 function showMux2(data) {
   $('mux2Controls').hidden = data.supported === false;
   if (data.supported === false) return;
@@ -199,6 +229,7 @@ async function loadFeatures() {
   $('featureRows').replaceChildren(...rows);
   $('featureProgress').textContent = `已读取 ${rows.length} 项`;
   $('loadFeatures').disabled = false;
+  await loadSpecial();
 }
 async function toggleFeature(spec) {
   const saved = featureSaved.get(spec.key);
@@ -222,6 +253,26 @@ async function toggleFeature(spec) {
   if (spec.get === '/api/dcas-addw/stats') showMux2(updated);
 }
 $('loadFeatures').onclick = () => run(loadFeatures, '功能设置已读取');
+$('toggle331').onclick = () => run(async () => {
+  const saved = specialSaved.replay331;
+  if (!profileReady || !saved) throw new Error('请重新读取功能设置');
+  const next = !saved.replay331Enabled;
+  if (next && !confirm('开启 0x331 缓存回放？')) return false;
+  await api('/api/service-mode/331-replay?enabled=' + (next ? '1' : '0'), 'POST');
+  specialSaved.replay331 = await api('/api/service-mode/stats');
+  $('toggle331').textContent = specialSaved.replay331.replay331Enabled ? '关闭' : '开启';
+}, '0x331 设置已保存');
+$('toggleContinuousAp').onclick = () => run(async () => {
+  const saved = specialSaved.continuousAp;
+  if (!profileReady || !saved || saved.supported === false) throw new Error('请重新读取当前车型的连续 AP 设置');
+  const next = !saved.enabled, method = $('continuousApMethod').value;
+  if (!['0','1','2','3'].includes(method)) throw new Error('无效手势');
+  if (next && method === '0') throw new Error('先选择当前车型支持的手势');
+  if (next && !confirm('开启连续 AP？请确认选择的手势与车辆设置一致。')) return false;
+  await api('/api/continuous-ap/config?' + new URLSearchParams({enabled:next?'1':'0',method}), 'POST');
+  specialSaved.continuousAp = await api('/api/continuous-ap/config');
+  $('toggleContinuousAp').textContent = specialSaved.continuousAp.enabled ? '关闭' : '开启';
+}, '连续 AP 设置已保存');
 $('loadTelemetry').onclick = () => run(async () => {
   const items = [
     ['胎压','/api/telemetry/tyres'],['BMS 电量','/api/telemetry/bms-soc'],

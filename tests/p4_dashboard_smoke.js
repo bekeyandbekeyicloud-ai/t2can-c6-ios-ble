@@ -15,7 +15,8 @@ const elements = new Map();
 function element(id) {
   if (!elements.has(id)) elements.set(id, {
     id, value: '', textContent: '', className: '', hidden: false, disabled: false,
-    children: [], dataset: {},
+    children: [], dataset: {}, options:id === 'continuousApMethod' ?
+      ['0','1','2','3'].map(value => ({value,disabled:false})) : [],
     append(...children) { this.children.push(...children); },
     replaceChildren(...children) { this.children = children; }
   });
@@ -101,6 +102,20 @@ async function fetch(url, options = {}) {
     ok: true, ssid: 'P4-CAN-TEST', passwordRequired: state.passwordRequired,
     ip: '192.168.4.1', networkState: 'AP_READY'
   });
+  if (route === '/api/service-mode/stats') return response(200,
+    {ok:true,replay331Enabled:state.replay331,canEnter:true});
+  if (route === '/api/service-mode/331-replay') {
+    state.replay331 = full.searchParams.get('enabled') === '1'; return response(200,{ok:true});
+  }
+  if (route === '/api/continuous-ap/config') {
+    if (method === 'POST') {
+      state.continuousAp = full.searchParams.get('enabled') === '1';
+      state.continuousApMethod = Number(full.searchParams.get('method'));
+      return response(200,{ok:true});
+    }
+    return response(200,{enabled:!!state.continuousAp,method:state.continuousApMethod||0,
+      supported:true,stalkSupported:true,scrollSingleSupported:true,scrollDoubleSupported:true});
+  }
   if (route.startsWith('/api/telemetry/')) {
     if (route === '/api/telemetry/charge-port') return response(200, {ok:true,profileSupported:false,seen:false});
     return response(200, {ok:true,buses:[{physical:1,role:'BODY',seen:true,ageMs:12}]});
@@ -179,6 +194,13 @@ for (const match of iosPage.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
   assert.equal(element('featureControls').hidden, false);
 
   await element('loadFeatures').onclick();
+  assert.equal(element('replay331').hidden, false);
+  await element('toggle331').onclick();
+  assert.equal(state.replay331, true);
+  element('continuousApMethod').value = '2';
+  await element('toggleContinuousAp').onclick();
+  assert.equal(state.continuousAp, true);
+  assert.equal(state.continuousApMethod, 2);
   await element('loadTelemetry').onclick();
   assert.match(element('telemetry').textContent, /胎压 · 1 路 BODY/);
   assert.doesNotMatch(element('telemetry').textContent, /充电口/);
