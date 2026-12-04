@@ -3,8 +3,10 @@ package ai.bekey.t2canconfig;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
 import android.util.Base64;
 import android.view.ViewGroup;
@@ -13,12 +15,16 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.*;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
 public final class MainActivity extends Activity {
     private WebView webView;
     private TextView status;
     private Button connect;
+    private Button upgrade;
+    private boolean otaUploading;
     private T2CanBle ble;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -39,6 +45,10 @@ public final class MainActivity extends Activity {
         connect = new Button(this);
         connect.setText("连接");
         bar.addView(connect, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
+        upgrade = new Button(this);
+        upgrade.setText("升级固件");
+        upgrade.setEnabled(false);
+        bar.addView(upgrade, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
         root.addView(bar);
 
         webView = new WebView(this);
@@ -54,9 +64,11 @@ public final class MainActivity extends Activity {
         ble = new T2CanBle(this, (text, ready) -> runOnUiThread(() -> {
             status.setText(text);
             connect.setText(ready ? "已连接" : "重试");
-            connect.setEnabled(!ready);
+            connect.setEnabled(!ready && !otaUploading);
+            upgrade.setEnabled(ready && !otaUploading);
         }));
         connect.setOnClickListener(v -> beginBluetooth());
+        upgrade.setOnClickListener(v -> chooseFirmware());
         webView.loadUrl("file:///android_asset/dashboard.html");
         beginBluetooth();
     }
@@ -87,6 +99,54 @@ public final class MainActivity extends Activity {
         if (ble != null) ble.disconnect();
         if (webView != null) webView.destroy();
         super.onDestroy();
+    }
+
+    private void chooseFirmware() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        startActivityForResult(intent, 101);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != 101 || resultCode != RESULT_OK || data == null ||
+                data.getData() == null || otaUploading) return;
+        final Uri uri = data.getData();
+        otaUploading = true;
+        upgrade.setEnabled(false);
+        connect.setEnabled(false);
+        status.setText("正在读取固件…");
+        new Thread(() -> {
+            try (InputStream input = getContentResolver().openInputStream(uri);
+                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                if (input == null) throw new IllegalArgumentException("无法读取所选文件");
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (output.size() + count > 3 * 1024 * 1024)
+                        throw new IllegalArgumentException("固件超过 3 MiB");
+                    output.write(buffer, 0, count);
+                }
+                byte[] image = output.toByteArray();
+                runOnUiThread(() -> ble.uploadFirmware(image,
+                        (sent, total) -> status.setText("固件上传 " + (sent * 100 / total) + "%"),
+                        (code, body, error) -> {
+                            otaUploading = false;
+                            upgrade.setEnabled(code != 503);
+                            connect.setEnabled(code == 503);
+                            status.setText(error != null ? error : code == 200 ?
+                                    "升级完成，等待模块重启" :
+                                    "升级失败：" + code + " " + new String(body, StandardCharsets.UTF_8));
+                        }));
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    otaUploading = false;
+                    upgrade.setEnabled(true);
+                    status.setText(error.getMessage());
+                });
+            }
+        }, "FirmwareReader").start();
     }
 
     public final class WebBridge {

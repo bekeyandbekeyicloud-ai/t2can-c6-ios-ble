@@ -17,6 +17,7 @@ import java.util.*;
 final class T2CanBle {
     interface StateListener { void onState(String text, boolean ready); }
     interface Reply { void onReply(int status, byte[] body, String error); }
+    interface OtaProgress { void onProgress(int sent, int total); }
 
     static final UUID SERVICE = UUID.fromString("7D2EA001-4F58-4F84-A2D7-13A9B5A33050");
     static final UUID REQUEST = UUID.fromString("7D2EA002-4F58-4F84-A2D7-13A9B5A33050");
@@ -34,6 +35,7 @@ final class T2CanBle {
     private int mtu = 23;
     private int nextId = 1;
     private Pending pending;
+    private OtaTransfer ota;
     private final ArrayDeque<byte[]> writes = new ArrayDeque<>();
     private boolean writing;
 
@@ -43,6 +45,13 @@ final class T2CanBle {
         ByteArrayOutputStream body = new ByteArrayOutputStream();
         Reply reply;
         Runnable timeout;
+    }
+    private static final class OtaTransfer {
+        int id, offset, lastSent;
+        byte[] image;
+        boolean sending;
+        OtaProgress progress;
+        Reply reply;
     }
 
     T2CanBle(Context context, StateListener listener) {
@@ -88,7 +97,7 @@ final class T2CanBle {
             reply.onReply(503, new byte[0], "蓝牙尚未连接");
             return;
         }
-        if (pending != null) {
+        if (pending != null || ota != null) {
             reply.onReply(503, new byte[0], "上一条请求尚未完成");
             return;
         }
@@ -116,6 +125,61 @@ final class T2CanBle {
         pending.timeout = () -> fail("模块响应超时");
         handler.postDelayed(pending.timeout, 12000);
         writeNext();
+    }
+
+    @SuppressLint("MissingPermission")
+    void uploadFirmware(byte[] image, OtaProgress progress, Reply reply) {
+        if (gatt == null || requestChar == null) {
+            reply.onReply(503, new byte[0], "蓝牙尚未连接"); return;
+        }
+        if (pending != null || ota != null) {
+            reply.onReply(503, new byte[0], "上一条请求尚未完成"); return;
+        }
+        if (!T2CanOtaFrames.validImage(image)) {
+            reply.onReply(422, new byte[0], "无效的 ESP 固件镜像"); return;
+        }
+        OtaTransfer transfer = new OtaTransfer();
+        transfer.id = nextId++;
+        transfer.image = image;
+        transfer.progress = progress;
+        transfer.reply = reply;
+        ota = transfer;
+        byte[] begin = T2CanOtaFrames.begin(transfer.id, image.length);
+        setPending(transfer.id, (status, body, error) -> {
+            if (error != null || status != 202) {
+                finishOta(status, body, error); return;
+            }
+            transfer.sending = true;
+            setPending(transfer.id, this::finishOta, 30000);
+            progress.onProgress(0, image.length);
+            writeNext();
+        }, 30000);
+        writes.add(begin);
+        writeNext();
+    }
+
+    private void setPending(int id, Reply reply, long timeoutMs) {
+        pending = new Pending();
+        pending.id = id;
+        pending.reply = reply;
+        pending.timeout = () -> fail("模块响应超时");
+        handler.postDelayed(pending.timeout, timeoutMs);
+    }
+
+    private void refreshOtaTimeout() {
+        if (pending == null || ota == null) return;
+        handler.removeCallbacks(pending.timeout);
+        handler.postDelayed(pending.timeout, 30000);
+    }
+
+    private void finishOta(int status, byte[] body, String error) {
+        OtaTransfer transfer = ota;
+        ota = null;
+        writes.clear();
+        if (transfer == null) return;
+        if (error == null && status == 200)
+            transfer.progress.onProgress(transfer.image.length, transfer.image.length);
+        transfer.reply.onReply(status, body, error);
     }
 
     private final ScanCallback scanCallback = new ScanCallback() {
@@ -180,7 +244,15 @@ final class T2CanBle {
             handler.post(() -> {
                 writing = false;
                 if (status != BluetoothGatt.GATT_SUCCESS) fail("蓝牙写入失败：" + status);
-                else writeNext();
+                else {
+                    if (ota != null && ota.sending && ota.lastSent != 0) {
+                        ota.offset += ota.lastSent;
+                        ota.lastSent = 0;
+                        ota.progress.onProgress(ota.offset, ota.image.length);
+                        refreshOtaTimeout();
+                    }
+                    writeNext();
+                }
             });
         }
 
@@ -196,7 +268,15 @@ final class T2CanBle {
 
     @SuppressLint("MissingPermission")
     private void writeNext() {
-        if (writing || writes.isEmpty() || gatt == null || requestChar == null) return;
+        if (writing || gatt == null || requestChar == null) return;
+        if (writes.isEmpty() && ota != null && ota.sending && ota.offset < ota.image.length) {
+            final int count = Math.min(T2CanOtaFrames.chunkSize(mtu),
+                    ota.image.length - ota.offset);
+            byte[] frame = T2CanOtaFrames.data(ota.id, ota.image, ota.offset, count);
+            ota.lastSent = count;
+            writes.add(frame);
+        }
+        if (writes.isEmpty()) return;
         byte[] value = writes.removeFirst();
         writing = true;
         requestChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
@@ -224,7 +304,10 @@ final class T2CanBle {
 
     private void fail(String error) {
         writes.clear(); writing = false;
-        if (pending == null) return;
+        if (pending == null) {
+            if (ota != null) finishOta(503, new byte[0], error);
+            return;
+        }
         Pending failed = pending;
         handler.removeCallbacks(failed.timeout);
         pending = null;
