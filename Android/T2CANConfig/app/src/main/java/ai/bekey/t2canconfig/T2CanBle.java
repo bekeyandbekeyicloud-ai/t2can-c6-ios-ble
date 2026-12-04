@@ -251,8 +251,23 @@ final class T2CanBle {
         }
 
         @Override public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {
-            handler.post(() -> listener.onState(status == BluetoothGatt.GATT_SUCCESS ? "已连接" : "订阅响应失败",
-                    status == BluetoothGatt.GATT_SUCCESS));
+            handler.post(() -> {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    listener.onState("订阅响应失败", false);
+                } else if (p4Device) {
+                    listener.onState("已连接", true);
+                } else {
+                    request("GET", "/api/can/master", new byte[0], (code, body, error) -> {
+                        if (code == 200 && error == null) {
+                            try {
+                                p4Device = new org.json.JSONObject(
+                                        new String(body, StandardCharsets.UTF_8)).has("txHeld");
+                            } catch (org.json.JSONException ignored) { }
+                        }
+                        listener.onState("已连接", true);
+                    });
+                }
+            });
         }
 
         @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {

@@ -251,6 +251,27 @@ extension BLETransport: @preconcurrency CBPeripheralDelegate {
         isP4 = discoveredP4
         isWorking = false
         statusText = "已连接"
+        if !discoveredP4 {
+            Task { [weak self] in
+                guard let self else { return }
+                for attempt in 0..<3 {
+                    do {
+                        let (status, data) = try await self.request(
+                            method: "GET", path: "/api/can/master", body: Data())
+                        if status == 200,
+                           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                           object["txHeld"] is Bool {
+                            self.isP4 = true
+                        }
+                        break
+                    } catch BLEProtocolError.busy where attempt < 2 {
+                        try? await Task.sleep(for: .milliseconds(300))
+                    } catch {
+                        break
+                    }
+                }
+            }
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic,
