@@ -11,6 +11,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Check P4 dashboard API contract
+        run: node tests/p4_dashboard_smoke.js
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project
