@@ -6,7 +6,9 @@ final class T2CanOtaFrames {
 
     static boolean validImage(byte[] image) {
         return image != null && image.length >= 64 * 1024 &&
-                image.length <= 3 * 1024 * 1024 && (image[0] & 0xFF) == 0xE9;
+                image.length <= 3 * 1024 * 1024 && (image[0] & 0xFF) == 0xE9 &&
+                image[13] == 0 && ((image[12] & 0xFF) == 0x12 ||
+                (image[12] & 0xFF) == 0x0D);
     }
 
     static int chunkSize(int mtu) {
