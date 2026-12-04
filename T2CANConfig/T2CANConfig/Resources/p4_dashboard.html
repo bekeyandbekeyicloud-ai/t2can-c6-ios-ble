@@ -72,6 +72,11 @@ if (window.T2CANAndroid) (() => {
     <button id="saveMux2">保存 mux2 设置</button><p id="mux2Status" class="muted"></p>
   </div>
 </section>
+<section><h2>车辆只读状态</h2>
+  <button id="loadTelemetry">读取胎压、电池、硬件、车辆升级和充电口</button>
+  <pre id="telemetry">尚未读取</pre>
+  <p class="muted">只显示各路已收到的报文；注意各项时间戳，旧报文不能代表当前状态。</p>
+</section>
 <section><h2>黑匣子</h2><p id="blackboxState">—</p>
   <button id="blackboxOn">开启记录</button><button id="blackboxOff">关闭记录</button><button id="mark">手动标记</button>
   <button id="storageInit" hidden>初始化黑匣子存储</button>
@@ -217,6 +222,27 @@ async function toggleFeature(spec) {
   if (spec.get === '/api/dcas-addw/stats') showMux2(updated);
 }
 $('loadFeatures').onclick = () => run(loadFeatures, '功能设置已读取');
+$('loadTelemetry').onclick = () => run(async () => {
+  const items = [
+    ['胎压','/api/telemetry/tyres'],['BMS 电量','/api/telemetry/bms-soc'],
+    ['硬件版本','/api/telemetry/hardware'],['车辆 OTA','/api/telemetry/vehicle-ota'],
+    ['充电口','/api/telemetry/charge-port']
+  ];
+  const lines = [];
+  for (const [label,path] of items) {
+    try {
+      const data = await api(path);
+      if (data.profileSupported === false) continue;
+      if (data.buses) {
+        for (const bus of data.buses) {
+          if (bus.seen || bus.bmsSeen || bus.displaySeen)
+            lines.push(`${label} · ${bus.physical} 路 ${bus.role} · ${JSON.stringify(bus)}`);
+        }
+      } else if (data.seen) lines.push(`${label} · ${JSON.stringify(data)}`);
+    } catch (error) { lines.push(`${label} · ${error.message}`); }
+    $('telemetry').textContent = lines.join('\n') || '暂无已收到的状态';
+  }
+}, '车辆状态已读取');
 $('saveMux2').onclick = () => run(async () => {
   const saved = featureSaved.get('dcas');
   if (!profileReady || !saved || saved.supported === false) throw new Error('请重新读取当前车型的功能设置');

@@ -101,6 +101,10 @@ async function fetch(url, options = {}) {
     ok: true, ssid: 'P4-CAN-TEST', passwordRequired: state.passwordRequired,
     ip: '192.168.4.1', networkState: 'AP_READY'
   });
+  if (route.startsWith('/api/telemetry/')) {
+    if (route === '/api/telemetry/charge-port') return response(200, {ok:true,profileSupported:false,seen:false});
+    return response(200, {ok:true,buses:[{physical:1,role:'BODY',seen:true,ageMs:12}]});
+  }
   const featureRoutes = {
     '/api/nag/config':['nag','enabled'], '/api/fsd/stats':['fsd','enabled'],
     '/api/r79/stats':['r79','hw3Enabled'], '/api/summon/stats':['tlssc','tlssc'],
@@ -175,6 +179,9 @@ for (const match of iosPage.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
   assert.equal(element('featureControls').hidden, false);
 
   await element('loadFeatures').onclick();
+  await element('loadTelemetry').onclick();
+  assert.match(element('telemetry').textContent, /胎压 · 1 路 BODY/);
+  assert.doesNotMatch(element('telemetry').textContent, /充电口/);
   assert.equal(element('featureRows').children.length, 12);
   assert.equal(element('mux2Controls').hidden, false);
   assert.equal(element('mux2Mode').value, '0');
